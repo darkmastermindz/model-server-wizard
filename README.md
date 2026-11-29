@@ -6,7 +6,7 @@ The wizard handles SSH trust and identity setup, a managed SSH config entry, sep
 
 ## Build and run
 
-Requires Go 1.24 or newer. The wizard targets macOS because it uses the system OpenSSH tools and, for automatic FIDO enrollment, Apple's SecurityKeyProvider. Build it on the client Mac:
+Requires Go 1.27.4 or newer. The wizard targets macOS because it uses the system OpenSSH tools and, for automatic FIDO enrollment, Apple's SecurityKeyProvider. Build it on the client Mac:
 
 ```sh
 git clone https://github.com/darkmastermindz/model-server-wizard.git
