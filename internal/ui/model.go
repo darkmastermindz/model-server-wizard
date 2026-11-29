@@ -1,0 +1,644 @@
+package ui
+
+import (
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/darkmastermindz/model-server-wizard/internal/wizard"
+)
+
+var (
+	accent = lipgloss.Color("#8B5CF6")
+	green  = lipgloss.Color("#34D399")
+	amber  = lipgloss.Color("#FBBF24")
+	red    = lipgloss.Color("#FB7185")
+	muted  = lipgloss.Color("#94A3B8")
+	ink    = lipgloss.Color("#E2E8F0")
+)
+
+type step struct {
+	name string
+	body string
+	help string
+}
+
+type commandResult struct {
+	label        string
+	output       string
+	err          error
+	enrollmentOK bool
+}
+
+type processFinished struct {
+	label string
+	err   error
+}
+
+type Model struct {
+	width            int
+	height           int
+	step             int
+	steps            []step
+	config           wizard.Config
+	inputs           []textinput.Model
+	focusedInput     int
+	status           string
+	statusOK         bool
+	confirmAction    string
+	migrationPreview map[string]bool
+	sshConfigApplied bool
+	preflightOK      bool
+}
+
+func NewModel() Model {
+	config := wizard.DefaultConfig()
+	configPath := "~/.config/model-server-wizard/config.json"
+	if loaded, err := wizard.LoadConfig(configPath); err == nil {
+		config = loaded
+	}
+	labels := []struct {
+		label string
+		value string
+	}{
+		{"SSH alias", config.Alias},
+		{"Mac mini host / IP", config.Hostname},
+		{"Mini WireGuard IP (optional)", config.WireGuardMiniIP},
+		{"Mac mini username", config.Username},
+		{"Remote model root", config.RemoteRoot},
+		{"SSH private key path", config.KeyPath},
+		{"Local Ollama store", config.LocalOllama},
+		{"Local Hugging Face cache", config.LocalHuggingFace},
+	}
+	inputs := make([]textinput.Model, len(labels))
+	for i, item := range labels {
+		input := textinput.New()
+		input.Prompt = item.label + " › "
+		input.CharLimit = 512
+		input.SetValue(item.value)
+		input.Width = 72
+		inputs[i] = input
+	}
+	inputs[0].Focus()
+	return Model{
+		steps: []step{
+			{
+				name: "Welcome",
+				body: "Prepare a private model server on an M-series Mac mini without moving Ollama and llama.cpp into containers—or removing a single source model.",
+				help: "p  run local preflight · enter  continue",
+			},
+			{
+				name: "Client + mini",
+				body: "Enter the connection and storage locations. Nothing is executed while you edit. The WireGuard IP is required only when WireGuard-over-SSH mode is selected.",
+				help: "tab  next field · ctrl+s  save locally · enter  validate and continue",
+			},
+			{
+				name: "Route + Login",
+				body: "Use direct SSH or put SSH over a WireGuard peer network. WireGuard changes only how the client reaches the mini; model ports still bind to loopback and use SSH forwarding. Enable Remote Login manually in the mini’s Sharing settings.",
+				help: "w  toggle transport · c  connect and accept host trust · enter  continue",
+			},
+			{
+				name: "SSH identity",
+				body: "An Apple Passwords website passkey is not an OpenSSH identity. This step requests a new SSH-specific ecdsa-sk credential using Apple’s provider. Touch ID is interactive.",
+				help: "e  enroll FIDO/Secure Enclave key · enter  continue",
+			},
+			{
+				name: "Install identity",
+				body: "Copy the public key, create a managed SSH host block, and then test key-only authentication. The managed block never edits entries outside its markers.",
+				help: "i  copy public key · a  preview/apply managed config · v  test alias · enter  continue",
+			},
+			{
+				name: "Separate stores",
+				body: "Ollama’s content-addressed store and Hugging Face’s cache layout are incompatible. The wizard creates sibling directories and never merges them.",
+				help: "m  create remote directories · enter  continue",
+			},
+			{
+				name: "Native engines",
+				body: "Install and run Ollama and llama.cpp natively on the mini so Apple Metal is available. Containerized engines cannot directly accelerate through the host GPU in this design.",
+				help: "p  probe installed engines · enter  continue",
+			},
+			{
+				name: "Copy models",
+				body: "Always preview each store first. Copies are resumable, use separate rsync destinations, and never contain --delete. Source models remain on the client until you verify and remove them yourself.",
+				help: "o/h  preview Ollama/Hugging Face · O/H  copy after preview and confirmation",
+			},
+			{
+				name: "Private tunnels",
+				body: "Open loopback-only forwards. With direct SSH or WireGuard-over-SSH, only local client processes can use the ports; the mini continues to bind both services to 127.0.0.1. Press Ctrl+C in the SSH process to return here.",
+				help: "t  open tunnels in the foreground · enter  continue",
+			},
+			{
+				name: "Verify",
+				body: "Verify both APIs, then point supported clients at the loopback endpoints. GitHub Copilot can use them only where your version supports custom/BYOK model providers.",
+				help: "v  verify both APIs · q  finish",
+			},
+		},
+		config:           config,
+		inputs:           inputs,
+		migrationPreview: map[string]bool{},
+		status:           "Nothing has changed on either Mac.",
+		statusOK:         true,
+	}
+}
+
+func (m Model) Init() tea.Cmd {
+	return textinput.Blink
+}
+
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		inputWidth := min(72, max(30, msg.Width-34))
+		for i := range m.inputs {
+			m.inputs[i].Width = inputWidth
+		}
+		return m, nil
+	case commandResult:
+		m.statusOK = msg.err == nil
+		m.status = msg.label
+		if strings.TrimSpace(msg.output) != "" {
+			m.status += "\n" + limitLines(strings.TrimSpace(msg.output), 8)
+		}
+		if msg.err != nil {
+			m.status += "\n" + msg.err.Error()
+		}
+		if msg.label == "Apple OpenSSH preflight" {
+			m.preflightOK = msg.enrollmentOK
+		}
+		if msg.err == nil && (msg.label == "Ollama preview complete." || msg.label == "Hugging Face preview complete.") {
+			if strings.HasPrefix(msg.label, "Ollama") {
+				m.migrationPreview["ollama"] = true
+			} else {
+				m.migrationPreview["huggingface"] = true
+			}
+		}
+		return m, nil
+	case processFinished:
+		m.statusOK = msg.err == nil
+		m.status = msg.label
+		if msg.err != nil {
+			m.status += "\n" + msg.err.Error()
+		}
+		if msg.err == nil && msg.label == "Ollama preview complete." {
+			m.migrationPreview["ollama"] = true
+		}
+		if msg.err == nil && msg.label == "Hugging Face preview complete." {
+			m.migrationPreview["huggingface"] = true
+		}
+		return m, nil
+	case tea.KeyMsg:
+		key := msg.String()
+		if key == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if key == "q" && m.step != 1 {
+			return m, tea.Quit
+		}
+		if key == "ctrl+s" {
+			m.syncInputs()
+			return m, m.saveConfig()
+		}
+		if m.step == 1 {
+			switch key {
+			case "tab", "down":
+				m.focusNext()
+				return m, nil
+			case "shift+tab", "up":
+				m.focusPrevious()
+				return m, nil
+			case "enter":
+				m.syncInputs()
+				if err := m.config.Validate(); err != nil {
+					m.setStatus(false, err.Error())
+					return m, nil
+				}
+				m.step++
+				m.setStatus(true, "Configuration validated locally. No connection was attempted.")
+				return m, nil
+			}
+		} else {
+			switch key {
+			case "enter":
+				if m.step < len(m.steps)-1 && m.canAdvance() {
+					m.step++
+					m.confirmAction = ""
+					return m, nil
+				}
+			case "left", "esc":
+				if m.step > 0 {
+					m.step--
+					m.confirmAction = ""
+				}
+				return m, nil
+			case "right":
+				if m.step < len(m.steps)-1 && m.canAdvance() {
+					m.step++
+					m.confirmAction = ""
+				}
+				return m, nil
+			}
+		}
+		if m.step == 1 {
+			var cmd tea.Cmd
+			m.inputs[m.focusedInput], cmd = m.inputs[m.focusedInput].Update(msg)
+			return m, cmd
+		}
+		return m.handleAction(msg)
+	}
+
+	if m.step == 1 {
+		var cmd tea.Cmd
+		m.inputs[m.focusedInput], cmd = m.inputs[m.focusedInput].Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.syncInputs()
+	key := msg.String()
+	if m.step == 2 && key == "w" {
+		if m.config.Transport == "direct-ssh" {
+			m.config.Transport = "wireguard-ssh"
+			m.setStatus(false, "WireGuard-over-SSH selected. Set the mini’s WireGuard IP, bring up the client tunnel, and then press c. Model APIs remain loopback-only.")
+		} else {
+			m.config.Transport = "direct-ssh"
+			m.setStatus(true, "Direct SSH selected. SSH will use the regular mini host or IP.")
+		}
+		return m, nil
+	}
+	if m.step != 0 {
+		if err := m.config.Validate(); err != nil {
+			m.setStatus(false, err.Error())
+			return m, nil
+		}
+	}
+	switch m.step {
+	case 0:
+		if key == "p" {
+			return m, m.preflight()
+		}
+	case 2:
+		if key == "c" {
+			return m, m.execInteractive("Host trust and connection completed.", wizard.ConnectionCommand(m.config))
+		}
+	case 3:
+		if key == "e" {
+			if !m.preflightOK {
+				m.setStatus(false, "Run the Apple OpenSSH preflight on the SSH identity step and resolve provider errors before enrollment. Nothing was created.")
+				return m, nil
+			}
+			return m, m.execInteractive("SSH-specific FIDO identity enrollment completed.", wizard.EnrollCommand(m.config))
+		}
+	case 4:
+		switch key {
+		case "i":
+			return m, m.execInteractive("Public key installation completed.", wizard.InstallPublicKeyCommand(m.config))
+		case "a":
+			if m.confirmAction != "apply-config" {
+				m.confirmAction = "apply-config"
+				m.setStatus(false, "Preview below. Press a again to replace only the marked managed block.\n"+limitLines(wizard.ManagedSSHBlock(m.config), 12))
+				return m, nil
+			}
+			err := wizard.ApplyManagedSSHConfig(m.config, "~/.ssh/config")
+			if err != nil {
+				m.setStatus(false, "Could not update ~/.ssh/config: "+err.Error())
+			} else {
+				m.sshConfigApplied = true
+				m.setStatus(true, "Managed SSH config applied atomically. Other host entries were preserved.")
+			}
+			m.confirmAction = ""
+			return m, nil
+		case "v":
+			return m, m.runCommand("Key-only alias authentication succeeded.", wizard.Command{Name: "/usr/bin/ssh", Args: []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", m.config.Alias, "true"}})
+		}
+	case 5:
+		if key == "m" {
+			return m, m.runCommand("Separate remote model directories are ready.", wizard.RemoteMkdirCommand(m.config))
+		}
+	case 6:
+		if key == "p" {
+			remote := "printf 'ollama='; command -v ollama || true; printf '\\nllama-server='; command -v llama-server || true; printf '\\nlisteners:\\n'; /usr/sbin/lsof -nP -iTCP:11434 -iTCP:9931 -sTCP:LISTEN || true"
+			return m, m.runCommand("Native engine probe completed.", wizard.Command{Name: "/usr/bin/ssh", Args: []string{m.config.Alias, remote}})
+		}
+	case 7:
+		switch key {
+		case "o":
+			return m, m.runCommand("Ollama preview complete.", wizard.OllamaMigration(m.config, true), true)
+		case "h":
+			return m, m.runCommand("Hugging Face preview complete.", wizard.HuggingFaceMigration(m.config, true), true)
+		case "O":
+			return m.confirmMigration("ollama", "O")
+		case "H":
+			return m.confirmMigration("huggingface", "H")
+		}
+	case 8:
+		if key == "t" {
+			return m, m.execInteractive("Tunnel process ended; verify local ports before starting another.", wizard.TunnelCommand(m.config))
+		}
+	case 9:
+		if key == "v" {
+			return m, m.verifyEndpoints()
+		}
+	}
+	return m, nil
+}
+
+func (m Model) confirmMigration(store, key string) (tea.Model, tea.Cmd) {
+	if !m.migrationPreview[store] {
+		m.setStatus(false, "Run a dry-run preview for this store first; nothing was copied.")
+		return m, nil
+	}
+	if m.confirmAction != "migrate-"+store {
+		m.confirmAction = "migrate-" + store
+		m.setStatus(false, "Confirm "+store+" migration. Press "+key+" again to start a resumable copy. Sources will not be removed.")
+		return m, nil
+	}
+	m.confirmAction = ""
+	var command wizard.Command
+	var label string
+	if store == "ollama" {
+		command = wizard.OllamaMigration(m.config, false)
+		label = "Ollama copy completed; rerunning the command is safe and resumable."
+	} else {
+		command = wizard.HuggingFaceMigration(m.config, false)
+		label = "Hugging Face copy completed; rerunning the command is safe and resumable."
+	}
+	return m, m.execInteractive(label, command)
+}
+
+func (m Model) preflight() tea.Cmd {
+	m.setStatus(false, "Running Apple OpenSSH/provider preflight…")
+	return func() tea.Msg {
+		results := wizard.AppleProviderPreflight()
+		lines := make([]string, 0, len(results))
+		ok := true
+		for _, result := range results {
+			prefix := "✓"
+			if !result.OK {
+				prefix = "!"
+				ok = false
+			}
+			lines = append(lines, prefix+" "+result.Message)
+		}
+		return commandResult{
+			label:        "Apple OpenSSH preflight",
+			output:       strings.Join(lines, "\n"),
+			enrollmentOK: wizard.AppleEnrollmentSupported(),
+			err: func() error {
+				if ok {
+					return nil
+				}
+				return fmt.Errorf("resolve the marked prerequisites before enrollment")
+			}(),
+		}
+	}
+}
+
+func (m Model) saveConfig() tea.Cmd {
+	return func() tea.Msg {
+		err := wizard.SaveConfig(m.config, "~/.config/model-server-wizard/config.json")
+		return commandResult{label: "Configuration saved with mode 0600 in ~/.config/model-server-wizard/config.json.", err: err}
+	}
+}
+
+func (m Model) execInteractive(label string, command wizard.Command) tea.Cmd {
+	m.setStatus(true, "Running: "+command.String())
+	cmd := exec.Command(command.Name, command.Args...)
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return processFinished{label: label, err: err}
+	})
+}
+
+func (m Model) runCommand(label string, command wizard.Command, interactive ...bool) tea.Cmd {
+	m.setStatus(true, "Running: "+command.String())
+	if len(interactive) > 0 && interactive[0] {
+		return m.execInteractive(label, command)
+	}
+	return func() tea.Msg {
+		output, err := wizard.RunCommand(command)
+		return commandResult{label: label, output: output, err: err}
+	}
+}
+
+func (m Model) verifyEndpoints() tea.Cmd {
+	return func() tea.Msg {
+		lines := []string{}
+		ok := true
+		for name, url := range map[string]string{
+			"Ollama":    "http://127.0.0.1:11434/api/tags",
+			"llama.cpp": "http://127.0.0.1:9931/v1/models",
+		} {
+			status, err := wizard.ProbeHTTP(url)
+			if err != nil {
+				ok = false
+				lines = append(lines, "! "+name+": "+err.Error())
+			} else {
+				lines = append(lines, "✓ "+name+": "+status+" · "+url)
+			}
+		}
+		var err error
+		if !ok {
+			err = fmt.Errorf("one or both loopback APIs are unavailable")
+		}
+		return commandResult{label: "Local endpoint verification", output: strings.Join(lines, "\n"), err: err}
+	}
+}
+
+func (m *Model) canAdvance() bool {
+	if err := m.config.Validate(); err != nil {
+		m.setStatus(false, err.Error())
+		return false
+	}
+	return true
+}
+
+func (m *Model) focusNext() {
+	m.inputs[m.focusedInput].Blur()
+	m.focusedInput = (m.focusedInput + 1) % len(m.inputs)
+	m.inputs[m.focusedInput].Focus()
+}
+
+func (m *Model) focusPrevious() {
+	m.inputs[m.focusedInput].Blur()
+	m.focusedInput = (m.focusedInput - 1 + len(m.inputs)) % len(m.inputs)
+	m.inputs[m.focusedInput].Focus()
+}
+
+func (m *Model) syncInputs() {
+	m.config.Alias = strings.TrimSpace(m.inputs[0].Value())
+	m.config.Hostname = strings.TrimSpace(m.inputs[1].Value())
+	m.config.WireGuardMiniIP = strings.TrimSpace(m.inputs[2].Value())
+	m.config.Username = strings.TrimSpace(m.inputs[3].Value())
+	m.config.RemoteRoot = strings.TrimSpace(m.inputs[4].Value())
+	m.config.KeyPath = strings.TrimSpace(m.inputs[5].Value())
+	m.config.LocalOllama = strings.TrimSpace(m.inputs[6].Value())
+	m.config.LocalHuggingFace = strings.TrimSpace(m.inputs[7].Value())
+}
+
+func (m *Model) setStatus(ok bool, text string) {
+	m.statusOK = ok
+	m.status = text
+}
+
+func (m Model) View() string {
+	sideWidth := 24
+	usableWidth := max(50, m.width-2)
+	mainWidth := max(34, usableWidth-sideWidth-2)
+	header := lipgloss.NewStyle().
+		Foreground(ink).
+		Background(accent).
+		Bold(true).
+		Padding(0, 1).
+		Width(usableWidth).
+		Render("  Model server wizard  ·  private Mac mini setup")
+
+	side := make([]string, 0, len(m.steps))
+	for i, item := range m.steps {
+		prefix := "  "
+		style := lipgloss.NewStyle().Foreground(muted)
+		if i == m.step {
+			prefix = "› "
+			style = style.Foreground(accent).Bold(true)
+		} else if i < m.step {
+			prefix = "✓ "
+			style = style.Foreground(green)
+		}
+		side = append(side, style.Render(fmt.Sprintf("%s%d %s", prefix, i+1, item.name)))
+	}
+	sideView := lipgloss.NewStyle().
+		Width(sideWidth).
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderRight(true).
+		BorderForeground(lipgloss.Color("#334155")).
+		Padding(1, 1).
+		Render(strings.Join(side, "\n"))
+
+	content := lipgloss.NewStyle().
+		Width(mainWidth).
+		Padding(1, 2).
+		Render(m.stepContent(mainWidth))
+
+	body := lipgloss.JoinHorizontal(lipgloss.Top, sideView, content)
+	footer := lipgloss.NewStyle().
+		Foreground(muted).
+		Width(usableWidth).
+		Padding(0, 1).
+		Render("←/esc back  ·  → next  ·  " + m.steps[m.step].help + "  ·  q/ctrl+c quit")
+	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+func (m Model) stepContent(width int) string {
+	titleStyle := lipgloss.NewStyle().Foreground(ink).Bold(true)
+	bodyStyle := lipgloss.NewStyle().Foreground(muted).Width(max(30, width-4))
+	title := titleStyle.Render(fmt.Sprintf("%02d  %s", m.step+1, m.steps[m.step].name))
+	body := bodyStyle.Render(m.steps[m.step].body)
+	extra := m.stepExtra()
+	statusColor := green
+	if !m.statusOK {
+		statusColor = red
+	}
+	status := lipgloss.NewStyle().
+		Foreground(statusColor).
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(statusColor).
+		Padding(0, 1).
+		Width(max(30, width-6)).
+		Render(limitLines(m.status, 14))
+	sections := []string{title, body}
+	if extra != "" {
+		sections = append(sections, extra)
+	}
+	return strings.Join(append(sections, status), "\n\n")
+}
+
+func (m Model) stepExtra() string {
+	card := lipgloss.NewStyle().
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("#334155")).
+		Padding(1, 1)
+	switch m.step {
+	case 0:
+		return card.Render("Trust boundary\n" +
+			"• Runs only commands you preview or request\n" +
+			"• Uses native macOS OpenSSH, not browser passkeys\n" +
+			"• Keeps service binds on the mini at 127.0.0.1\n" +
+			"• Copies models resumably; never deletes sources")
+	case 1:
+		fields := make([]string, len(m.inputs))
+		for i := range m.inputs {
+			fields[i] = m.inputs[i].View()
+		}
+		return card.Render(strings.Join(fields, "\n"))
+	case 2:
+		return card.Render(
+			"Active transport: " + m.config.Transport + "\n" +
+				"SSH destination: " + m.config.EffectiveHost() + "\n\n" +
+				"WireGuard is configured separately with the WireGuard app or an approved package. Keep each peer’s private key local to that device; do not enter or paste it into this wizard.",
+		)
+	case 4:
+		return card.Render("Transport: " + m.config.Transport + "\n\n" + wizard.ManagedSSHBlock(m.config))
+	case 5:
+		return card.Render(
+			"Ollama:      " + m.config.OllamaDir() + "\n" +
+				"Hugging Face: " + m.config.HuggingFaceDir(),
+		)
+	case 6:
+		return card.Render(
+			"Ollama service environment:\n  OLLAMA_HOST=127.0.0.1:11434\n  OLLAMA_MODELS=" + m.config.OllamaDir() + "\n\n" +
+				"Hugging Face client environment:\n  HF_HOME=" + filepath.Join(m.config.RemoteRoot, "huggingface") + "\n  HF_HUB_CACHE=" + m.config.HuggingFaceDir() + "\n\n" +
+				"llama.cpp server:\n  bind 127.0.0.1 only on port 9931\n  use a GGUF already under " + m.config.HuggingFaceDir() + "\n\n" +
+				"Make services persistent manually with launchd after their commands work in a terminal. The wizard does not invent model files or daemon settings.",
+		)
+	case 7:
+		return card.Render(
+			"Ollama preview:      " + checked(m.migrationPreview["ollama"]) + "\n  " + wizard.OllamaMigration(m.config, true).String() + "\n\n" +
+				"Hugging Face preview: " + checked(m.migrationPreview["huggingface"]) + "\n  " + wizard.HuggingFaceMigration(m.config, true).String(),
+		)
+	case 8:
+		return card.Render(wizard.TunnelCommand(m.config).String() + "\n\n" +
+			"Client bind addresses:\n  http://127.0.0.1:11434  (Ollama)\n  http://127.0.0.1:9931/v1  (llama.cpp OpenAI API)")
+	case 9:
+		return card.Render(
+			"Ollama client base:  http://127.0.0.1:11434\n" +
+				"OpenAI client base: http://127.0.0.1:9931/v1\n" +
+				"GitHub Copilot:     use Custom/BYOK provider settings if available; do not expose either port publicly.",
+		)
+	default:
+		return ""
+	}
+}
+
+func checked(ok bool) string {
+	if ok {
+		return "complete"
+	}
+	return "not run"
+}
+
+func limitLines(value string, maxLines int) string {
+	lines := strings.Split(value, "\n")
+	if len(lines) <= maxLines {
+		return value
+	}
+	return strings.Join(lines[:maxLines], "\n") + "\n…"
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
