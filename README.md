@@ -1,6 +1,6 @@
 # Model Server Wizard
 
-A standalone Bubble Tea terminal UI for preparing an M-series Mac mini as a private, native Ollama and llama.cpp model server from a client Mac.
+A standalone Bubble Tea terminal UI for preparing an M-series Mac mini as a private, native Ollama and llama.cpp model server. Client mode supports macOS, Linux, and Windows; server mode is macOS-only because the target is a native Metal-backed Mac mini.
 
 The same binary supports two roles:
 
@@ -11,7 +11,7 @@ The wizard can install missing Homebrew packages, including Ollama and llama.cpp
 
 ## Build and run
 
-Requires Go 1.27.4 or newer. The wizard targets macOS because it uses the system OpenSSH tools and, for automatic FIDO enrollment, Apple's SecurityKeyProvider. Build it on the client Mac:
+Requires Go 1.27.4 or newer. Build it on the client:
 
 ```sh
 git clone https://github.com/darkmastermindz/model-server-wizard.git
@@ -23,16 +23,18 @@ go build -o model-server-wizard ./cmd/model-server-wizard
 
 ## Package locally
 
-The packaging script builds the same macOS archives used by GitHub Actions:
+The packaging script builds the same macOS, Linux, and Windows archives used by GitHub Actions:
 
 ```sh
 ./scripts/package.sh
 VERSION=v1.2.3 GOARCH=amd64 ./scripts/package.sh
 VERSION=v1.2.3 GOARCH=arm64 ./scripts/package.sh
+VERSION=v1.2.3 GOOS=linux GOARCH=amd64 ./scripts/package.sh
+VERSION=v1.2.3 GOOS=windows GOARCH=amd64 ./scripts/package.sh
 ls dist/
 ```
 
-Archives contain the executable, README, man page, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on a Mac matching its target architecture.
+Archives contain the executable, README, man page, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on an operating system and architecture matching its target.
 
 ## Test with Apple Container
 
@@ -65,12 +67,12 @@ Saving configuration is optional. The file is written to `~/.config/model-server
 
 ## Prerequisites
 
-- A client Mac and an M-series Mac mini with **Remote Login** enabled for a trusted account.
+- A client running macOS, Linux, or Windows and an M-series Mac mini with **Remote Login** enabled for a trusted account.
 - `ssh`, `ssh-keygen`, `ssh-copy-id`, `rsync`, `curl`, and `lsof` on the client. System paths are preferred; Apple Silicon and Intel Homebrew paths are also recognized.
 - Existing local model stores, unless you plan to download or create the models on the mini instead.
 - For automatic Apple-provider enrollment: macOS Tahoe 26 or newer and `/usr/lib/ssh-keychain.dylib`.
 
-WireGuard is optional and must be configured separately before selecting `wireguard-ssh` in the wizard. Missing Homebrew-installable client tools, plus Ollama and llama.cpp in server mode, can be installed by pressing `b` twice on the welcome screen. The first press is review-only; the second accepts the installation. The Homebrew installer is fetched from its official install script and may require interactive prompts or Xcode Command Line Tools.
+WireGuard is optional and must be configured separately before selecting `wireguard-ssh` in the wizard. Automatic Homebrew installation is available on macOS. On Linux and Windows, install missing tools with the platform package manager; Windows users typically use OpenSSH plus Git for Windows for `ssh`, `ssh-copy-id`, and `rsync`. Apple-specific FIDO enrollment is unavailable there, so create an OpenSSH key manually and enter its path.
 
 ## Architecture
 

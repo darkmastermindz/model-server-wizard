@@ -25,4 +25,4 @@ container run --rm \
   --volume "$PWD:/src" \
   --workdir /src \
   golang:1.27.4 \
-  sh -lc 'go test ./... && go vet ./...'
+  /bin/sh -c 'go test ./... && go vet ./...'

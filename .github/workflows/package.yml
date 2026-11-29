@@ -17,7 +17,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -29,11 +33,23 @@ jobs:
 
   package:
     needs: test
-    runs-on: macos-14
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, amd64]
+        include:
+          - os: darwin
+            arch: arm64
+          - os: darwin
+            arch: amd64
+          - os: linux
+            arch: arm64
+          - os: linux
+            arch: amd64
+          - os: windows
+            arch: arm64
+          - os: windows
+            arch: amd64
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -43,19 +59,19 @@ jobs:
       - name: Build package
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
-          GOOS: darwin
+          GOOS: ${{ matrix.os }}
           GOARCH: ${{ matrix.arch }}
         run: ./scripts/package.sh
       - name: Verify archive
         env:
           VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || 'dev' }}
         run: |
-          archive="dist/model-server-wizard_${VERSION}_darwin_${{ matrix.arch }}.tar.gz"
+          archive="dist/model-server-wizard_${VERSION}_${{ matrix.os }}_${{ matrix.arch }}.tar.gz"
           tar -tzf "$archive"
           shasum -a 256 -c "$archive.sha256"
       - uses: actions/upload-artifact@v7
         with:
-          name: model-server-wizard-darwin-${{ matrix.arch }}
+          name: model-server-wizard-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.tar.gz*
           if-no-files-found: error
 
