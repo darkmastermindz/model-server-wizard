@@ -100,7 +100,7 @@ func NewModel(requestedRole ...string) Model {
 			{
 				name: "Welcome",
 				body: "Prepare a private model server on an M-series Mac mini without moving Ollama and llama.cpp into containers—or removing a single source model.",
-				help: "r  switch role · p  preflight · b  install missing tools · enter  continue",
+				help: welcomeHelp(runtime.GOOS),
 			},
 			{
 				name: "Client + mini",
@@ -152,7 +152,7 @@ func NewModel(requestedRole ...string) Model {
 		focusedInput:     focusedInput,
 		inputs:           inputs,
 		migrationPreview: map[string]bool{},
-		status:           "Nothing has changed on either Mac.",
+		status:           "No changes have been requested.",
 		statusOK:         true,
 	}
 }
@@ -170,6 +170,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.inputs[i].Width = inputWidth
 		}
 		return m, nil
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	case commandResult:
 		m.statusOK = msg.err == nil
 		m.status = msg.label
@@ -217,6 +219,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.step == 1 {
 			switch key {
+			case "esc":
+				m.step = m.previousStep()
+				m.confirmAction = ""
+				return m, nil
 			case "tab", "down":
 				m.focusNext()
 				return m, nil
@@ -299,7 +305,7 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if command.Name == "" {
-			m.setStatus(false, "Automatic Homebrew installation is available only on macOS. Install these prerequisites with your platform package manager: "+strings.Join(packages, ", ")+".")
+			m.setStatus(false, "Automatic installation is currently available only through Homebrew on macOS. Install these prerequisites with your platform package manager: "+strings.Join(packages, ", ")+".")
 			return m, nil
 		}
 		if m.confirmAction != "install-prerequisites" {
@@ -422,6 +428,50 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	order := m.stepOrder()
+	switch msg.Button {
+	case tea.MouseButtonWheelUp:
+		m.step = m.previousStep()
+		return m, nil
+	case tea.MouseButtonWheelDown:
+		if m.step == 0 || m.canAdvance() {
+			m.step = m.nextStep()
+		}
+		return m, nil
+	case tea.MouseButtonLeft:
+		if msg.Action != tea.MouseActionPress || msg.X > 26 || msg.Y < 2 {
+			return m, nil
+		}
+		target := msg.Y - 2
+		if target >= 0 && target < len(order) {
+			return m.navigateToDisplayStep(target), nil
+		}
+	}
+	return m, nil
+}
+
+func (m Model) navigateToDisplayStep(target int) Model {
+	current := m.stepDisplayIndex()
+	if target == current {
+		return m
+	}
+	if target == current+1 {
+		if current == 0 || m.canAdvance() {
+			m.step = m.stepOrder()[target]
+			m.confirmAction = ""
+		}
+		return m
+	}
+	if target < current {
+		m.step = m.stepOrder()[target]
+		m.confirmAction = ""
+		return m
+	}
+	m.setStatus(false, "Navigate one step at a time with the sidebar, or use the keyboard to continue.")
+	return m
+}
+
 func (m Model) confirmMigration(store, key string) (tea.Model, tea.Cmd) {
 	if !m.migrationPreview[store] {
 		m.setStatus(false, "Run a dry-run preview for this store first; nothing was copied.")
@@ -459,8 +509,12 @@ func (m Model) preflight() tea.Cmd {
 			}
 			lines = append(lines, prefix+" "+result.Message)
 		}
+		label := "Apple OpenSSH preflight"
+		if runtime.GOOS != "darwin" {
+			label = "Client OpenSSH preflight"
+		}
 		return commandResult{
-			label:        "Apple OpenSSH preflight",
+			label:        label,
 			output:       strings.Join(lines, "\n"),
 			enrollmentOK: wizard.AppleEnrollmentSupported(),
 			err: func() error {
@@ -658,17 +712,27 @@ func (m Model) stepDisplayIndex() int {
 
 func (m Model) displayStep(index int) step {
 	if m.config.Role != "server" {
-		return m.steps[index]
+		displayed := m.steps[index]
+		if runtime.GOOS != "darwin" {
+			switch index {
+			case 0:
+				displayed.help = welcomeHelp(runtime.GOOS)
+			case 3:
+				displayed.body = "Automatic Apple Secure Enclave enrollment is unavailable on " + hostPlatform() + ". Create or select an OpenSSH identity with your platform's ssh-keygen, set its path on the configuration step, then continue."
+				displayed.help = "enter  continue after setting the SSH identity path"
+			}
+		}
+		return displayed
 	}
 	serverSteps := map[int]step{
 		0: {
 			name: "Welcome",
-			body: "Run this wizard locally on the Mac mini to prepare native Ollama and llama.cpp stores, inspect listeners, and verify both APIs. Press r to switch back to client mode.",
-			help: "r  switch role · p  preflight · b  install missing tools · enter  continue",
+			body: "Run this wizard locally on " + hostPlatform() + " to prepare native Ollama and llama.cpp stores, inspect listeners, and verify both APIs. Press r to switch back to client mode.",
+			help: welcomeHelp(runtime.GOOS),
 		},
 		1: {
 			name: "Server storage",
-			body: "Enter the absolute root directory for model data on this Mac. Ollama and Hugging Face stores are created as separate children; client-only SSH and migration fields are hidden.",
+			body: "Enter an absolute native path for model data on this " + hostPlatform() + " host. Ollama and Hugging Face stores are created as separate children; client-only SSH and migration fields are hidden.",
 			help: "ctrl+s  save locally · enter  validate and continue",
 		},
 		5: {
@@ -678,7 +742,7 @@ func (m Model) displayStep(index int) step {
 		},
 		6: {
 			name: "Native engines",
-			body: "Install and start Ollama and llama.cpp natively with both services bound to 127.0.0.1. The probe checks commands in PATH and loopback listeners.",
+			body: "Install and start Ollama and llama.cpp natively with both services bound to 127.0.0.1. The probe checks commands in PATH and platform-native loopback listeners.",
 			help: "p  probe installed engines · enter  continue",
 		},
 		9: {
@@ -688,6 +752,38 @@ func (m Model) displayStep(index int) step {
 		},
 	}
 	return serverSteps[index]
+}
+
+func welcomeHelp(_ string) string {
+	return "r  switch role · p  preflight · b  install/list missing tools · enter  continue"
+}
+
+func serviceManagerName() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "Windows Service Manager"
+	case "linux":
+		return "systemd or your distribution's service manager"
+	default:
+		return "launchd"
+	}
+}
+
+func hostPlatform() string {
+	return hostPlatformFor(runtime.GOOS, runtime.GOARCH)
+}
+
+func hostPlatformFor(goos, goarch string) string {
+	names := map[string]string{
+		"darwin":  "macOS",
+		"linux":   "Linux",
+		"windows": "Windows",
+	}
+	name := names[goos]
+	if name == "" {
+		name = goos
+	}
+	return name + " " + goarch
 }
 
 func (m Model) View() string {
@@ -700,7 +796,7 @@ func (m Model) View() string {
 		Bold(true).
 		Padding(0, 1).
 		Width(usableWidth).
-		Render("  Model server wizard  ·  private Mac mini setup")
+		Render("  Model server wizard  ·  " + hostPlatform() + "  ·  " + m.config.Role + " mode")
 
 	order := m.stepOrder()
 	side := make([]string, 0, len(order))
@@ -735,8 +831,15 @@ func (m Model) View() string {
 		Foreground(muted).
 		Width(usableWidth).
 		Padding(0, 1).
-		Render("←/esc back  ·  → next  ·  " + m.displayStep(m.step).help + "  ·  q/ctrl+c quit")
+		Render(m.navigationHelp())
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
+}
+
+func (m Model) navigationHelp() string {
+	if m.step == 1 {
+		return "click steps  ·  esc back  ·  " + m.displayStep(m.step).help + "  ·  q enters text · ctrl+c quit"
+	}
+	return "click steps  ·  ←/esc back  ·  → next  ·  " + m.displayStep(m.step).help + "  ·  q/ctrl+c quit"
 }
 
 func (m Model) stepContent(width int) string {
@@ -771,11 +874,29 @@ func (m Model) stepExtra() string {
 		Padding(1, 1)
 	switch m.step {
 	case 0:
+		sshBoundary := "• Uses the native macOS OpenSSH client"
+		switch runtime.GOOS {
+		case "linux":
+			sshBoundary = "• Uses the Linux OpenSSH client from PATH"
+		case "windows":
+			sshBoundary = "• Uses Windows OpenSSH or Git for Windows tools"
+		}
+		if m.config.Role == "server" {
+			sshBoundary = "• Operates locally without an SSH client requirement"
+		}
+		trustLines := []string{
+			"• Runs only commands you preview or request",
+			sshBoundary,
+			"• Keeps service binds on the server at 127.0.0.1",
+		}
+		if m.config.Role == "client" {
+			trustLines = append(trustLines, "• Copies models resumably; never deletes sources")
+		} else {
+			trustLines = append(trustLines, "• Creates separate local stores without deleting existing data")
+		}
 		return card.Render("Trust boundary\n" +
-			"• Runs only commands you preview or request\n" +
-			"• Uses native macOS OpenSSH, not browser passkeys\n" +
-			"• Keeps service binds on the mini at 127.0.0.1\n" +
-			"• Copies models resumably; never deletes sources\n\n" +
+			strings.Join(trustLines, "\n") + "\n\n" +
+			"Host: " + hostPlatform() + "\n" +
 			"Active role: " + m.config.Role)
 	case 1:
 		indices := m.activeInputIndices()
@@ -808,7 +929,7 @@ func (m Model) stepExtra() string {
 			"Ollama service environment:\n  OLLAMA_HOST=127.0.0.1:11434\n  OLLAMA_MODELS=" + m.config.OllamaDir() + "\n\n" +
 				"Hugging Face client environment:\n  HF_HOME=" + filepath.Join(m.config.RemoteRoot, "huggingface") + "\n  HF_HUB_CACHE=" + m.config.HuggingFaceDir() + "\n\n" +
 				"llama.cpp server:\n  bind 127.0.0.1 only on port 9931\n  use a GGUF already under " + m.config.HuggingFaceDir() + "\n\n" +
-				"Make services persistent manually with launchd after their commands work in a terminal. The wizard does not invent model files or daemon settings.",
+				"Make services persistent manually with " + serviceManagerName() + " after their commands work in a terminal. The wizard does not invent model files or daemon settings.",
 		)
 	case 7:
 		return card.Render(

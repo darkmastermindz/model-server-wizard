@@ -16,7 +16,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "model-server-wizard: -role must be client or server")
 		os.Exit(2)
 	}
-	program := tea.NewProgram(ui.NewModel(*role), tea.WithAltScreen())
+	program := tea.NewProgram(ui.NewModel(*role), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "model-server-wizard:", err)
 		os.Exit(1)
