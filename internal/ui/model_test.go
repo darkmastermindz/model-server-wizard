@@ -34,7 +34,7 @@ func TestServerRoleUsesServerStepsAndOnlyStorageInput(t *testing.T) {
 		t.Fatalf("welcome blocked server configuration access: step %d", got)
 	}
 	model.step = 1
-	model.inputs[4].SetValue("/srv/models")
+	model.inputs[4].SetValue(t.TempDir())
 	updatedModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	updated := updatedModel.(Model)
 	if updated.step != 5 {
