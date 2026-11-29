@@ -30,6 +30,7 @@ var (
 )
 
 type Config struct {
+	Role             string `json:"role,omitempty"`
 	Alias            string `json:"alias"`
 	Transport        string `json:"transport"`
 	Hostname         string `json:"hostname"`
@@ -58,6 +59,7 @@ func (c Config) HuggingFaceDir() string {
 
 func DefaultConfig() Config {
 	return Config{
+		Role:             "client",
 		Alias:            "model-mini",
 		Transport:        "direct-ssh",
 		KeyPath:          "~/.ssh/id_ecdsa_sk_model-mini",
@@ -67,6 +69,20 @@ func DefaultConfig() Config {
 }
 
 func (c Config) Validate() error {
+	if c.Role == "" {
+		c.Role = "client"
+	}
+	if c.Role == "server" {
+		switch {
+		case !IsSafeRemotePath(c.RemoteRoot):
+			return errors.New("remote model root must be an absolute path using letters, digits, slash, dot, underscore, plus, hyphen, or tilde")
+		default:
+			return nil
+		}
+	}
+	if c.Role != "client" {
+		return errors.New("role must be client or server")
+	}
 	switch {
 	case !aliasPattern.MatchString(c.Alias):
 		return errors.New("SSH alias must be 1-63 letters, digits, dots, underscores, or hyphens")
@@ -138,6 +154,31 @@ type Command struct {
 	Args []string
 }
 
+func ToolPath(name string) string {
+	path, _ := resolveTool(name)
+	return path
+}
+
+func resolveTool(name string) (string, bool) {
+	candidates := []string{
+		"/usr/bin/" + name,
+		"/usr/sbin/" + name,
+		"/opt/homebrew/bin/" + name,
+		"/opt/homebrew/sbin/" + name,
+		"/usr/local/bin/" + name,
+		"/usr/local/sbin/" + name,
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode().Perm()&0111 != 0 {
+			return candidate, true
+		}
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		return path, true
+	}
+	return name, false
+}
+
 func (c Command) String() string {
 	parts := append([]string{c.Name}, c.Args...)
 	for i := range parts {
@@ -148,7 +189,7 @@ func (c Command) String() string {
 
 func ConnectionCommand(c Config) Command {
 	return Command{
-		Name: "/usr/bin/ssh",
+		Name: ToolPath("ssh"),
 		Args: []string{
 			"-o", "StrictHostKeyChecking=ask",
 			"-o", "ConnectionAttempts=1",
@@ -175,7 +216,7 @@ func EnrollCommand(c Config) Command {
 
 func InstallPublicKeyCommand(c Config) Command {
 	return Command{
-		Name: "/usr/bin/ssh-copy-id",
+		Name: ToolPath("ssh-copy-id"),
 		Args: []string{
 			"-i", ExpandHome(c.KeyPath) + ".pub",
 			"-o", "StrictHostKeyChecking=yes",
@@ -269,7 +310,7 @@ func ApplyManagedSSHConfig(c Config, configPath string) error {
 
 func RemoteMkdirCommand(c Config) Command {
 	remote := "umask 077 && mkdir -p -- " + ShellQuote(c.OllamaDir()) + " " + ShellQuote(c.HuggingFaceDir())
-	return Command{Name: "/usr/bin/ssh", Args: []string{c.Alias, remote}}
+	return Command{Name: ToolPath("ssh"), Args: []string{c.Alias, remote}}
 }
 
 func RsyncCommand(c Config, source, destination string, dryRun bool) Command {
@@ -278,7 +319,7 @@ func RsyncCommand(c Config, source, destination string, dryRun bool) Command {
 		args = append(args, "--dry-run", "--itemize-changes")
 	}
 	args = append(args, strings.TrimRight(source, "/")+"/", c.Alias+":"+destination+"/")
-	return Command{Name: "/usr/bin/rsync", Args: args}
+	return Command{Name: ToolPath("rsync"), Args: args}
 }
 
 func OllamaMigration(c Config, dryRun bool) Command {
@@ -291,7 +332,7 @@ func HuggingFaceMigration(c Config, dryRun bool) Command {
 
 func TunnelCommand(c Config) Command {
 	return Command{
-		Name: "/usr/bin/ssh",
+		Name: ToolPath("ssh"),
 		Args: []string{
 			"-N", "-T",
 			"-o", "ExitOnForwardFailure=yes",
@@ -304,8 +345,8 @@ func TunnelCommand(c Config) Command {
 
 func APIProbeCommands() []Command {
 	return []Command{
-		{Name: "/usr/bin/curl", Args: []string{"--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:11434/api/tags"}},
-		{Name: "/usr/bin/curl", Args: []string{"--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:9931/v1/models"}},
+		{Name: ToolPath("curl"), Args: []string{"--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:11434/api/tags"}},
+		{Name: ToolPath("curl"), Args: []string{"--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:9931/v1/models"}},
 	}
 }
 
@@ -341,11 +382,11 @@ func AppleProviderPreflight() []CheckResult {
 	} else {
 		results = append(results, CheckResult{OK: true, Message: "Apple SecurityKeyProvider exists at " + AppleSecurityKeyProvider + "."})
 	}
-	for _, name := range []string{"/usr/bin/ssh", "/usr/bin/ssh-keygen", "/usr/bin/ssh-copy-id", "/usr/bin/rsync", "/usr/bin/curl", "/usr/sbin/lsof"} {
-		if _, err := os.Stat(name); err != nil {
+	for _, name := range []string{"ssh", "ssh-keygen", "ssh-copy-id", "rsync", "curl", "lsof"} {
+		if path, ok := resolveTool(name); !ok {
 			results = append(results, CheckResult{OK: false, Message: name + " is unavailable."})
 		} else {
-			results = append(results, CheckResult{OK: true, Message: name + " is available."})
+			results = append(results, CheckResult{OK: true, Message: name + " is available at " + path + "."})
 		}
 	}
 	return results
@@ -405,6 +446,9 @@ func LoadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
+	if c.Role == "" {
+		c.Role = "client"
+	}
 	if c.Transport == "" {
 		c.Transport = "direct-ssh"
 	}
@@ -412,6 +456,103 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+func PrepareLocalDirectories(c Config) ([]string, error) {
+	directories := []string{ExpandHome(c.OllamaDir()), ExpandHome(c.HuggingFaceDir())}
+	for _, directory := range directories {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return nil, fmt.Errorf("create %s: %w", directory, err)
+		}
+	}
+	return directories, nil
+}
+
+func LocalServerPreflight(_ Config) []CheckResult {
+	results := []CheckResult{}
+	if runtime.GOOS != "darwin" {
+		results = append(results, CheckResult{OK: false, Message: "Local server setup is available only on macOS."})
+	}
+	for _, name := range []string{"curl", "lsof"} {
+		if path, ok := resolveTool(name); !ok {
+			results = append(results, CheckResult{OK: false, Message: name + " is unavailable."})
+		} else {
+			results = append(results, CheckResult{OK: true, Message: name + " is available at " + path + "."})
+		}
+	}
+	for _, engine := range []string{"ollama", "llama-server"} {
+		if path, ok := resolveTool(engine); !ok {
+			results = append(results, CheckResult{OK: false, Message: engine + " was not found in PATH; install it before serving models."})
+		} else {
+			results = append(results, CheckResult{OK: true, Message: engine + " found at " + path + "."})
+		}
+	}
+	return results
+}
+
+func LocalEngineProbeCommand() Command {
+	return Command{
+		Name: "/bin/zsh",
+		Args: []string{
+			"-lc",
+			"printf 'ollama='; command -v ollama || true; printf '\\nllama-server='; command -v llama-server || true; printf '\\nlisteners:\\n'; LSOF=$(command -v lsof || printf /usr/sbin/lsof); \"$LSOF\" -nP -iTCP:11434 -iTCP:9931 -sTCP:LISTEN || true",
+		},
+	}
+}
+
+func MissingPrerequisitePackages(role string) []string {
+	tools := map[string]string{
+		"rsync":       "rsync",
+		"curl":        "curl",
+		"lsof":        "lsof",
+		"ssh":         "openssh",
+		"ssh-keygen":  "openssh",
+		"ssh-copy-id": "openssh",
+	}
+	names := []string{"ssh", "ssh-keygen", "ssh-copy-id", "rsync", "curl", "lsof"}
+	if role == "server" {
+		tools = map[string]string{
+			"curl":         "curl",
+			"lsof":         "lsof",
+			"ollama":       "ollama",
+			"llama-server": "llama.cpp",
+		}
+		names = []string{"curl", "lsof", "ollama", "llama-server"}
+	}
+	packages := []string{}
+	seen := map[string]bool{}
+	for _, name := range names {
+		if _, ok := resolveTool(name); ok {
+			continue
+		}
+		packageName := tools[name]
+		if !seen[packageName] {
+			seen[packageName] = true
+			packages = append(packages, packageName)
+		}
+	}
+	return packages
+}
+
+func PrerequisiteInstallCommand(role string) (Command, []string) {
+	packages := MissingPrerequisitePackages(role)
+	if len(packages) == 0 {
+		return Command{Name: "/usr/bin/true"}, packages
+	}
+	packageArgs := ""
+	for _, packageName := range packages {
+		packageArgs += " " + ShellQuote(packageName)
+	}
+	script := `set -e
+if ! command -v brew >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/brew ] && [ ! -x /usr/local/bin/brew ]; then
+  /bin/bash -c "$(/usr/bin/curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+fi
+if [ -x /opt/homebrew/bin/brew ]; then BREW=/opt/homebrew/bin/brew
+elif [ -x /usr/local/bin/brew ]; then BREW=/usr/local/bin/brew
+else BREW=$(command -v brew)
+fi
+"$BREW" install` + packageArgs
+	return Command{Name: "/bin/zsh", Args: []string{"-lc", script}}, packages
 }
 
 func ProbeHTTP(rawURL string) (string, error) {
