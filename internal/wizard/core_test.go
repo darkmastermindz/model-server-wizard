@@ -50,6 +50,37 @@ func TestConfigAcceptsIPv6HostAndPaths(t *testing.T) {
 	}
 }
 
+func TestServerConfigRequiresOnlyLocalStorageSettings(t *testing.T) {
+	c := Config{Role: "server", RemoteRoot: "/srv/ai-models"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("server config rejected valid local settings: %v", err)
+	}
+	c.RemoteRoot = "relative/path"
+	if err := c.Validate(); err == nil {
+		t.Fatal("server config accepted a relative model root")
+	}
+}
+
+func TestPrepareLocalDirectoriesCreatesSeparateStores(t *testing.T) {
+	c := Config{Role: "server", RemoteRoot: t.TempDir()}
+	directories, err := PrepareLocalDirectories(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(directories) != 2 || directories[0] == directories[1] {
+		t.Fatalf("unexpected local directories: %v", directories)
+	}
+	for _, directory := range directories {
+		info, err := os.Stat(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() {
+			t.Fatalf("%s is not a directory", directory)
+		}
+	}
+}
+
 func TestWireGuardTransportUsesPeerIPForSSHOnly(t *testing.T) {
 	c := validConfig()
 	c.Transport = "wireguard-ssh"

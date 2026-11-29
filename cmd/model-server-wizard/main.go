@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 
@@ -9,7 +10,13 @@ import (
 )
 
 func main() {
-	program := tea.NewProgram(ui.NewModel(), tea.WithAltScreen())
+	role := flag.String("role", "", "startup role: client or server (default: saved role, then client)")
+	flag.Parse()
+	if *role != "" && *role != "client" && *role != "server" {
+		fmt.Fprintln(os.Stderr, "model-server-wizard: -role must be client or server")
+		os.Exit(2)
+	}
+	program := tea.NewProgram(ui.NewModel(*role), tea.WithAltScreen())
 	if _, err := program.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "model-server-wizard:", err)
 		os.Exit(1)

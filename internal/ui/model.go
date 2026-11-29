@@ -55,11 +55,17 @@ type Model struct {
 	preflightOK      bool
 }
 
-func NewModel() Model {
+func NewModel(requestedRole ...string) Model {
 	config := wizard.DefaultConfig()
 	configPath := "~/.config/model-server-wizard/config.json"
 	if loaded, err := wizard.LoadConfig(configPath); err == nil {
 		config = loaded
+	}
+	if len(requestedRole) > 0 && requestedRole[0] != "" {
+		config.Role = requestedRole[0]
+	}
+	if config.Role != "client" && config.Role != "server" {
+		config.Role = "client"
 	}
 	labels := []struct {
 		label string
@@ -83,13 +89,17 @@ func NewModel() Model {
 		input.Width = 72
 		inputs[i] = input
 	}
-	inputs[0].Focus()
+	focusedInput := 0
+	if config.Role == "server" {
+		focusedInput = 4
+	}
+	inputs[focusedInput].Focus()
 	return Model{
 		steps: []step{
 			{
 				name: "Welcome",
 				body: "Prepare a private model server on an M-series Mac mini without moving Ollama and llama.cpp into containers—or removing a single source model.",
-				help: "p  run local preflight · enter  continue",
+				help: "r  switch role · p  preflight · b  install missing tools · enter  continue",
 			},
 			{
 				name: "Client + mini",
@@ -138,6 +148,7 @@ func NewModel() Model {
 			},
 		},
 		config:           config,
+		focusedInput:     focusedInput,
 		inputs:           inputs,
 		migrationPreview: map[string]bool{},
 		status:           "Nothing has changed on either Mac.",
@@ -217,27 +228,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.setStatus(false, err.Error())
 					return m, nil
 				}
-				m.step++
+				m.step = m.nextStep()
 				m.setStatus(true, "Configuration validated locally. No connection was attempted.")
 				return m, nil
 			}
 		} else {
 			switch key {
 			case "enter":
-				if m.step < len(m.steps)-1 && m.canAdvance() {
-					m.step++
+				if m.stepOrderContainsNext() && (m.step == 0 || m.canAdvance()) {
+					m.step = m.nextStep()
 					m.confirmAction = ""
 					return m, nil
 				}
 			case "left", "esc":
-				if m.step > 0 {
-					m.step--
+				previous := m.previousStep()
+				if previous != m.step {
+					m.step = previous
 					m.confirmAction = ""
 				}
 				return m, nil
 			case "right":
-				if m.step < len(m.steps)-1 && m.canAdvance() {
-					m.step++
+				if m.stepOrderContainsNext() && (m.step == 0 || m.canAdvance()) {
+					m.step = m.nextStep()
 					m.confirmAction = ""
 				}
 				return m, nil
@@ -262,6 +274,37 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.syncInputs()
 	key := msg.String()
+	if m.step == 0 && key == "r" {
+		if m.config.Role == "client" {
+			m.config.Role = "server"
+			m.step = 0
+			m.inputs[m.focusedInput].Blur()
+			m.focusedInput = 4
+			m.inputs[m.focusedInput].Focus()
+			m.setStatus(true, "Server mode selected. Setup runs locally and does not require SSH identity fields.")
+		} else {
+			m.config.Role = "client"
+			m.inputs[m.focusedInput].Blur()
+			m.focusedInput = 0
+			m.inputs[m.focusedInput].Focus()
+			m.setStatus(true, "Client mode selected. This workflow connects to the mini over SSH.")
+		}
+		return m, nil
+	}
+	if m.step == 0 && key == "b" {
+		command, packages := wizard.PrerequisiteInstallCommand(m.config.Role)
+		if len(packages) == 0 {
+			m.setStatus(true, "All Homebrew-installable prerequisites are already available.")
+			return m, nil
+		}
+		if m.confirmAction != "install-prerequisites" {
+			m.confirmAction = "install-prerequisites"
+			m.setStatus(false, "Install Homebrew if missing and install: "+strings.Join(packages, ", ")+". Press b again to accept and start the interactive installation.")
+			return m, nil
+		}
+		m.confirmAction = ""
+		return m, m.execInteractive("Prerequisite installation completed. Rerun the preflight to verify.", command)
+	}
 	if m.step == 2 && key == "w" {
 		if m.config.Transport == "direct-ssh" {
 			m.config.Transport = "wireguard-ssh"
@@ -277,6 +320,27 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setStatus(false, err.Error())
 			return m, nil
 		}
+	}
+	if m.config.Role == "server" {
+		switch m.step {
+		case 0:
+			if key == "p" {
+				return m, m.serverPreflight()
+			}
+		case 5:
+			if key == "m" {
+				return m, m.prepareLocalDirectories()
+			}
+		case 6:
+			if key == "p" {
+				return m, m.runCommand("Local native engine probe completed.", wizard.LocalEngineProbeCommand())
+			}
+		case 9:
+			if key == "v" {
+				return m, m.verifyEndpoints()
+			}
+		}
+		return m, nil
 	}
 	switch m.step {
 	case 0:
@@ -315,7 +379,7 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmAction = ""
 			return m, nil
 		case "v":
-			return m, m.runCommand("Key-only alias authentication succeeded.", wizard.Command{Name: "/usr/bin/ssh", Args: []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", m.config.Alias, "true"}})
+			return m, m.runCommand("Key-only alias authentication succeeded.", wizard.Command{Name: wizard.ToolPath("ssh"), Args: []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", m.config.Alias, "true"}})
 		}
 	case 5:
 		if key == "m" {
@@ -323,8 +387,8 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case 6:
 		if key == "p" {
-			remote := "printf 'ollama='; command -v ollama || true; printf '\\nllama-server='; command -v llama-server || true; printf '\\nlisteners:\\n'; /usr/sbin/lsof -nP -iTCP:11434 -iTCP:9931 -sTCP:LISTEN || true"
-			return m, m.runCommand("Native engine probe completed.", wizard.Command{Name: "/usr/bin/ssh", Args: []string{m.config.Alias, remote}})
+			remote := "printf 'ollama='; command -v ollama || true; printf '\\nllama-server='; command -v llama-server || true; printf '\\nlisteners:\\n'; LSOF=$(command -v lsof || printf /usr/sbin/lsof); \"$LSOF\" -nP -iTCP:11434 -iTCP:9931 -sTCP:LISTEN || true"
+			return m, m.runCommand("Native engine probe completed.", wizard.Command{Name: wizard.ToolPath("ssh"), Args: []string{m.config.Alias, remote}})
 		}
 	case 7:
 		switch key {
@@ -400,6 +464,39 @@ func (m Model) preflight() tea.Cmd {
 	}
 }
 
+func (m Model) serverPreflight() tea.Cmd {
+	m.setStatus(false, "Running local server preflight…")
+	return func() tea.Msg {
+		results := wizard.LocalServerPreflight(m.config)
+		lines := make([]string, 0, len(results))
+		ok := true
+		for _, result := range results {
+			prefix := "✓"
+			if !result.OK {
+				prefix = "!"
+				ok = false
+			}
+			lines = append(lines, prefix+" "+result.Message)
+		}
+		var err error
+		if !ok {
+			err = fmt.Errorf("resolve the marked local server prerequisites")
+		}
+		return commandResult{label: "Local server preflight", output: strings.Join(lines, "\n"), err: err}
+	}
+}
+
+func (m Model) prepareLocalDirectories() tea.Cmd {
+	return func() tea.Msg {
+		directories, err := wizard.PrepareLocalDirectories(m.config)
+		return commandResult{
+			label:  "Local Ollama and Hugging Face directories are ready.",
+			output: strings.Join(directories, "\n"),
+			err:    err,
+		}
+	}
+}
+
 func (m Model) saveConfig() tea.Cmd {
 	return func() tea.Msg {
 		err := wizard.SaveConfig(m.config, "~/.config/model-server-wizard/config.json")
@@ -458,15 +555,70 @@ func (m *Model) canAdvance() bool {
 	return true
 }
 
+func (m Model) stepOrder() []int {
+	if m.config.Role == "server" {
+		return []int{0, 1, 5, 6, 9}
+	}
+	return []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+}
+
+func (m Model) stepOrderContainsNext() bool {
+	order := m.stepOrder()
+	return order[len(order)-1] != m.step
+}
+
+func (m Model) nextStep() int {
+	order := m.stepOrder()
+	for i, current := range order {
+		if current == m.step && i+1 < len(order) {
+			return order[i+1]
+		}
+	}
+	return m.step
+}
+
+func (m Model) previousStep() int {
+	order := m.stepOrder()
+	for i, current := range order {
+		if current == m.step && i > 0 {
+			return order[i-1]
+		}
+	}
+	return m.step
+}
+
+func (m Model) activeInputIndices() []int {
+	if m.config.Role == "server" {
+		return []int{4}
+	}
+	indices := make([]int, len(m.inputs))
+	for i := range indices {
+		indices[i] = i
+	}
+	return indices
+}
+
 func (m *Model) focusNext() {
 	m.inputs[m.focusedInput].Blur()
-	m.focusedInput = (m.focusedInput + 1) % len(m.inputs)
+	indices := m.activeInputIndices()
+	for i, index := range indices {
+		if index == m.focusedInput {
+			m.focusedInput = indices[(i+1)%len(indices)]
+			break
+		}
+	}
 	m.inputs[m.focusedInput].Focus()
 }
 
 func (m *Model) focusPrevious() {
 	m.inputs[m.focusedInput].Blur()
-	m.focusedInput = (m.focusedInput - 1 + len(m.inputs)) % len(m.inputs)
+	indices := m.activeInputIndices()
+	for i, index := range indices {
+		if index == m.focusedInput {
+			m.focusedInput = indices[(i-1+len(indices))%len(indices)]
+			break
+		}
+	}
 	m.inputs[m.focusedInput].Focus()
 }
 
@@ -486,6 +638,49 @@ func (m *Model) setStatus(ok bool, text string) {
 	m.status = text
 }
 
+func (m Model) stepDisplayIndex() int {
+	for i, index := range m.stepOrder() {
+		if index == m.step {
+			return i
+		}
+	}
+	return 0
+}
+
+func (m Model) displayStep(index int) step {
+	if m.config.Role != "server" {
+		return m.steps[index]
+	}
+	serverSteps := map[int]step{
+		0: {
+			name: "Welcome",
+			body: "Run this wizard locally on the Mac mini to prepare native Ollama and llama.cpp stores, inspect listeners, and verify both APIs. Press r to switch back to client mode.",
+			help: "r  switch role · p  preflight · b  install missing tools · enter  continue",
+		},
+		1: {
+			name: "Server storage",
+			body: "Enter the absolute root directory for model data on this Mac. Ollama and Hugging Face stores are created as separate children; client-only SSH and migration fields are hidden.",
+			help: "ctrl+s  save locally · enter  validate and continue",
+		},
+		5: {
+			name: "Separate stores",
+			body: "Create separate local Ollama and Hugging Face directories. Existing files are preserved.",
+			help: "m  create local directories · enter  continue",
+		},
+		6: {
+			name: "Native engines",
+			body: "Install and start Ollama and llama.cpp natively with both services bound to 127.0.0.1. The probe checks commands in PATH and loopback listeners.",
+			help: "p  probe installed engines · enter  continue",
+		},
+		9: {
+			name: "Verify APIs",
+			body: "Verify both local loopback APIs. Client Macs connect to these services through SSH port forwards; the server does not expose an additional model-service listener.",
+			help: "v  verify both APIs · q  finish",
+		},
+	}
+	return serverSteps[index]
+}
+
 func (m Model) View() string {
 	sideWidth := 24
 	usableWidth := max(50, m.width-2)
@@ -498,18 +693,20 @@ func (m Model) View() string {
 		Width(usableWidth).
 		Render("  Model server wizard  ·  private Mac mini setup")
 
-	side := make([]string, 0, len(m.steps))
-	for i, item := range m.steps {
+	order := m.stepOrder()
+	side := make([]string, 0, len(order))
+	for displayIndex, index := range order {
+		item := m.displayStep(index)
 		prefix := "  "
 		style := lipgloss.NewStyle().Foreground(muted)
-		if i == m.step {
+		if index == m.step {
 			prefix = "› "
 			style = style.Foreground(accent).Bold(true)
-		} else if i < m.step {
+		} else if displayIndex < m.stepDisplayIndex() {
 			prefix = "✓ "
 			style = style.Foreground(green)
 		}
-		side = append(side, style.Render(fmt.Sprintf("%s%d %s", prefix, i+1, item.name)))
+		side = append(side, style.Render(fmt.Sprintf("%s%d %s", prefix, displayIndex+1, item.name)))
 	}
 	sideView := lipgloss.NewStyle().
 		Width(sideWidth).
@@ -529,15 +726,16 @@ func (m Model) View() string {
 		Foreground(muted).
 		Width(usableWidth).
 		Padding(0, 1).
-		Render("←/esc back  ·  → next  ·  " + m.steps[m.step].help + "  ·  q/ctrl+c quit")
+		Render("←/esc back  ·  → next  ·  " + m.displayStep(m.step).help + "  ·  q/ctrl+c quit")
 	return lipgloss.JoinVertical(lipgloss.Left, header, body, footer)
 }
 
 func (m Model) stepContent(width int) string {
 	titleStyle := lipgloss.NewStyle().Foreground(ink).Bold(true)
 	bodyStyle := lipgloss.NewStyle().Foreground(muted).Width(max(30, width-4))
-	title := titleStyle.Render(fmt.Sprintf("%02d  %s", m.step+1, m.steps[m.step].name))
-	body := bodyStyle.Render(m.steps[m.step].body)
+	displayStep := m.displayStep(m.step)
+	title := titleStyle.Render(fmt.Sprintf("%02d  %s", m.stepDisplayIndex()+1, displayStep.name))
+	body := bodyStyle.Render(displayStep.body)
 	extra := m.stepExtra()
 	statusColor := green
 	if !m.statusOK {
@@ -568,11 +766,13 @@ func (m Model) stepExtra() string {
 			"• Runs only commands you preview or request\n" +
 			"• Uses native macOS OpenSSH, not browser passkeys\n" +
 			"• Keeps service binds on the mini at 127.0.0.1\n" +
-			"• Copies models resumably; never deletes sources")
+			"• Copies models resumably; never deletes sources\n\n" +
+			"Active role: " + m.config.Role)
 	case 1:
-		fields := make([]string, len(m.inputs))
-		for i := range m.inputs {
-			fields[i] = m.inputs[i].View()
+		indices := m.activeInputIndices()
+		fields := make([]string, len(indices))
+		for i, index := range indices {
+			fields[i] = m.inputs[index].View()
 		}
 		return card.Render(strings.Join(fields, "\n"))
 	case 2:
@@ -584,6 +784,12 @@ func (m Model) stepExtra() string {
 	case 4:
 		return card.Render("Transport: " + m.config.Transport + "\n\n" + wizard.ManagedSSHBlock(m.config))
 	case 5:
+		if m.config.Role == "server" {
+			return card.Render(
+				"Local Ollama:      " + m.config.OllamaDir() + "\n" +
+					"Local Hugging Face: " + m.config.HuggingFaceDir(),
+			)
+		}
 		return card.Render(
 			"Ollama:      " + m.config.OllamaDir() + "\n" +
 				"Hugging Face: " + m.config.HuggingFaceDir(),

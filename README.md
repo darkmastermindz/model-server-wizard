@@ -2,7 +2,12 @@
 
 A standalone Bubble Tea terminal UI for preparing an M-series Mac mini as a private, native Ollama and llama.cpp model server from a client Mac.
 
-The wizard handles SSH trust and identity setup, a managed SSH config entry, separate model-store migrations, loopback-only SSH tunnels, and endpoint checks. It does **not** install or configure Ollama, llama.cpp, WireGuard, launchd services, or Remote Login; those steps remain manual.
+The same binary supports two roles:
+
+- **Client mode** handles SSH trust and identity setup, a managed SSH config entry, separate model-store migrations, loopback-only SSH tunnels, and endpoint checks.
+- **Server mode** runs locally on the Mac mini to create separate model stores, inspect native engine availability and listeners, and verify the loopback APIs without requiring client SSH settings.
+
+The wizard can install missing Homebrew packages, including Ollama and llama.cpp, after explicit confirmation. It does **not** configure or start services, install WireGuard, enable Remote Login, or create launchd units; those steps remain manual. Client-to-server orchestration uses the mini's existing macOS Remote Login/OpenSSH service rather than a separate wizard daemon or model API.
 
 ## Build and run
 
@@ -16,18 +21,30 @@ go build -o model-server-wizard ./cmd/model-server-wizard
 ./model-server-wizard
 ```
 
-The wizard does not run setup commands while editing fields. Press `p` on the welcome screen to run the local preflight, `Ctrl+S` to save configuration, and the key shown in each step's help line to perform that step's operation. Use arrow keys, `Esc`, or `q` to navigate or quit as described in the footer.
+Run `./model-server-wizard -role=server` on the mini or `./model-server-wizard -role=client` on the client Mac. Omitting `-role` uses the last saved role, defaulting to client mode. Press `r` on the welcome screen to switch roles.
+
+The wizard does not run setup commands while editing fields. Press `p` on the welcome screen to run the role-specific preflight, `Ctrl+S` to save configuration, and the key shown in each step's help line to perform that step's operation. If prerequisites are missing, press `b` to review the proposed Homebrew packages, then press `b` again to accept the interactive installation. Use arrow keys, `Esc`, or `q` to navigate or quit as described in the footer.
+
+## Manual
+
+An installable section 1 manual is included at `docs/man/man1/model-server-wizard.1`:
+
+```sh
+MANPATH="$PWD/docs/man" man model-server-wizard
+sudo install -m 0644 docs/man/man1/model-server-wizard.1 /usr/local/share/man/man1/model-server-wizard.1
+man model-server-wizard
+```
 
 Saving configuration is optional. The file is written to `~/.config/model-server-wizard/config.json` with mode `0600` and contains connection metadata and paths, not private keys or model data.
 
 ## Prerequisites
 
 - A client Mac and an M-series Mac mini with **Remote Login** enabled for a trusted account.
-- `/usr/bin/ssh`, `/usr/bin/ssh-keygen`, `/usr/bin/ssh-copy-id`, `/usr/bin/rsync`, `/usr/bin/curl`, and `/usr/sbin/lsof` on the client.
+- `ssh`, `ssh-keygen`, `ssh-copy-id`, `rsync`, `curl`, and `lsof` on the client. System paths are preferred; Apple Silicon and Intel Homebrew paths are also recognized.
 - Existing local model stores, unless you plan to download or create the models on the mini instead.
 - For automatic Apple-provider enrollment: macOS Tahoe 26 or newer and `/usr/lib/ssh-keychain.dylib`.
 
-WireGuard is optional and must be configured separately before selecting `wireguard-ssh` in the wizard.
+WireGuard is optional and must be configured separately before selecting `wireguard-ssh` in the wizard. Missing Homebrew-installable client tools, plus Ollama and llama.cpp in server mode, can be installed by pressing `b` twice on the welcome screen. The first press is review-only; the second accepts the installation. The Homebrew installer is fetched from its official install script and may require interactive prompts or Xcode Command Line Tools.
 
 ## Architecture
 
@@ -71,12 +88,22 @@ WireGuard is an optional transport underlay for SSH. It does not replace SSH, ex
 
 ## Intended setup
 
-1. Enable **Remote Login** on the mini in **System Settings → General → Sharing**, limited to the account you trust.
+### Server Mac
+
+1. Enable **Remote Login** on the mini in **System Settings → General → Sharing**, limited to the account you trust. Keep it enabled for client mode orchestration.
+2. Run `model-server-wizard -role=server`. Press `p` for the local preflight; if Ollama, llama.cpp, or other prerequisites are missing, press `b` twice to install them with Homebrew. Enter the absolute model root on the next step.
+3. Configure Ollama and llama.cpp natively. Bind both servers to `127.0.0.1` and use the separate Ollama and Hugging Face paths displayed by server mode.
+4. Use `m` to create the local stores, `p` to inspect engine commands and listeners, and `v` to verify both loopback APIs.
+5. Configure persistence with launchd manually after the services work in a terminal.
+
+### Client Mac
+
+1. Run `model-server-wizard -role=client`.
 2. On the welcome screen, press `p` to run the local preflight. Automatic Secure Enclave/provider enrollment targets macOS Tahoe 26 or newer and checks for Apple’s `/usr/lib/ssh-keychain.dylib`.
 3. Choose direct SSH or WireGuard-over-SSH. For WireGuard, bring up each peer in its own WireGuard client, record the mini’s peer-network IP in the wizard, and keep each private key only on its own device. The wizard does not collect WireGuard private keys. Inspect the SSH connection and accept the mini’s host key over an independent channel.
 4. Enroll a new SSH-specific `ecdsa-sk` identity with `e`. A website passkey saved in Apple Passwords is a browser/WebAuthn credential and is not automatically an OpenSSH key. The wizard requires the enrollment preflight to pass before creating this identity.
 5. Copy only the public key to the mini with `i`, preview and apply the marked SSH config block with `a`, and test key-only authentication with `v`.
-6. Install Ollama and llama.cpp natively on the mini. Keep both servers bound to `127.0.0.1`; set `OLLAMA_HOST=127.0.0.1:11434` and `OLLAMA_MODELS` to the separate Ollama directory. Set `HF_HOME` to the Hugging Face root and `HF_HUB_CACHE` to its `hub` child if a process needs that cache.
+6. Confirm Ollama and llama.cpp are installed natively on the mini. Keep both servers bound to `127.0.0.1`; set `OLLAMA_HOST=127.0.0.1:11434` and `OLLAMA_MODELS` to the separate Ollama directory. Set `HF_HOME` to the Hugging Face root and `HF_HUB_CACHE` to its `hub` child if a process needs that cache.
 7. Preview each `rsync` migration with `o` or `h`, then explicitly confirm it by pressing `O` or `H` twice. Ollama and Hugging Face data go to separate sibling directories. Rerun a copy safely after an interruption.
 8. Open the loopback-only SSH tunnels with `t` and verify the endpoints with `v`:
    - `http://127.0.0.1:11434/api/tags`
@@ -136,8 +163,8 @@ This wizard is not a firewall, SSH server hardening tool, malware scanner, or ba
 ## Limitations
 
 - Automatic provider checks and enrollment target macOS Tahoe 26 or newer on the client. Older macOS or a missing provider produces a preflight error; enroll an SSH FIDO identity manually using the supported Apple or OpenSSH workflow instead.
-- Remote Login, hardware/TID token approval, model downloads, engine installation, and launchd service configuration remain manual. The wizard does not guess a model filename or daemon configuration.
-- `rsync`, `ssh`, `ssh-keygen`, `ssh-copy-id`, `curl`, and `lsof` must be available at the absolute paths shown by the preflight. Missing prerequisites are reported rather than silently replaced.
+- Remote Login, hardware/TID token approval, model downloads, engine and service configuration, and launchd persistence remain manual. After explicit confirmation, the wizard can install the engine packages themselves with Homebrew. It does not guess a model filename or daemon configuration.
+- `rsync`, `ssh`, `ssh-keygen`, `ssh-copy-id`, `curl`, and `lsof` must be available at paths shown by the preflight. System paths and Homebrew paths are supported. Missing Homebrew-installable prerequisites can be installed through the explicit two-key `b` confirmation.
 - Native Metal acceleration requires native Ollama and llama.cpp on the mini. This setup deliberately does not containerize either engine.
 - GitHub Copilot support for custom model endpoints depends on the current product plan and client feature availability; the local endpoints do not grant that capability.
 
