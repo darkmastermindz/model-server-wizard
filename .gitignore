@@ -1,3 +1,4 @@
 /model-server-wizard
+/dist/
 .DS_Store
 *.log

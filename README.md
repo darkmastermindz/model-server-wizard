@@ -21,6 +21,32 @@ go build -o model-server-wizard ./cmd/model-server-wizard
 ./model-server-wizard
 ```
 
+## Package locally
+
+The packaging script builds the same macOS archives used by GitHub Actions:
+
+```sh
+./scripts/package.sh
+VERSION=v1.2.3 GOARCH=amd64 ./scripts/package.sh
+VERSION=v1.2.3 GOARCH=arm64 ./scripts/package.sh
+ls dist/
+```
+
+Archives contain the executable, README, man page, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on a Mac matching its target architecture.
+
+## Test with Apple Container
+
+Apple Container requires Apple Silicon and macOS 26 or newer. On a supported Mac, install and initialize it with:
+
+```sh
+brew install container
+container system kernel set --recommended
+container system start
+./scripts/test-container.sh
+```
+
+The test runs the Go test and vet suites in an isolated Linux Go image without touching the host's project files. On unsupported macOS versions, the script exits with an explicit requirement instead of falling back to a different container runtime.
+
 Run `./model-server-wizard -role=server` on the mini or `./model-server-wizard -role=client` on the client Mac. Omitting `-role` uses the last saved role, defaulting to client mode. Press `r` on the welcome screen to switch roles.
 
 The wizard does not run setup commands while editing fields. Press `p` on the welcome screen to run the role-specific preflight, `Ctrl+S` to save configuration, and the key shown in each step's help line to perform that step's operation. If prerequisites are missing, press `b` to review the proposed Homebrew packages, then press `b` again to accept the interactive installation. Use arrow keys, `Esc`, or `q` to navigate or quit as described in the footer.
