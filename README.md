@@ -2,19 +2,32 @@
 
 A standalone Bubble Tea terminal UI for preparing an M-series Mac mini as a private, native Ollama and llama.cpp model server from a client Mac.
 
-This directory is an independent Go module. It does not build or run as part of the Nuxt website.
+The wizard handles SSH trust and identity setup, a managed SSH config entry, separate model-store migrations, loopback-only SSH tunnels, and endpoint checks. It does **not** install or configure Ollama, llama.cpp, WireGuard, launchd services, or Remote Login; those steps remain manual.
 
 ## Build and run
 
-Requires Go 1.24 or newer on the client Mac.
+Requires Go 1.27.4 or newer. The wizard targets macOS because it uses the system OpenSSH tools and, for automatic FIDO enrollment, Apple's SecurityKeyProvider. Build it on the client Mac:
 
 ```sh
+git clone https://github.com/darkmastermindz/model-server-wizard.git
+cd model-server-wizard
 go test ./...
 go build -o model-server-wizard ./cmd/model-server-wizard
 ./model-server-wizard
 ```
 
-The wizard saves optional configuration in `~/.config/model-server-wizard/config.json` with mode `0600`. That file contains paths and host metadata, not private keys or model data.
+The wizard does not run setup commands while editing fields. Press `p` on the welcome screen to run the local preflight, `Ctrl+S` to save configuration, and the key shown in each step's help line to perform that step's operation. Use arrow keys, `Esc`, or `q` to navigate or quit as described in the footer.
+
+Saving configuration is optional. The file is written to `~/.config/model-server-wizard/config.json` with mode `0600` and contains connection metadata and paths, not private keys or model data.
+
+## Prerequisites
+
+- A client Mac and an M-series Mac mini with **Remote Login** enabled for a trusted account.
+- `/usr/bin/ssh`, `/usr/bin/ssh-keygen`, `/usr/bin/ssh-copy-id`, `/usr/bin/rsync`, `/usr/bin/curl`, and `/usr/sbin/lsof` on the client.
+- Existing local model stores, unless you plan to download or create the models on the mini instead.
+- For automatic Apple-provider enrollment: macOS Tahoe 26 or newer and `/usr/lib/ssh-keychain.dylib`.
+
+WireGuard is optional and must be configured separately before selecting `wireguard-ssh` in the wizard.
 
 ## Architecture
 
@@ -28,8 +41,8 @@ flowchart LR
         LocalModels["Local model stores<br/>Ollama + Hugging Face"]
         WGClient["Optional WireGuard peer"]
         Wizard --> SSHClient
-        Wizard -->|resumable rsync| LocalModels
-        LocalModels -->|SSH transport| SSHClient
+        Wizard --> LocalModels
+        LocalModels -->|resumable rsync over SSH| SSHClient
         OllamaClient --> SSHClient
         OpenAIClient --> SSHClient
         WGClient -. optional private underlay .-> SSHClient
@@ -59,17 +72,17 @@ WireGuard is an optional transport underlay for SSH. It does not replace SSH, ex
 ## Intended setup
 
 1. Enable **Remote Login** on the mini in **System Settings → General → Sharing**, limited to the account you trust.
-2. Run the local preflight in the wizard. Automatic Secure Enclave/provider enrollment targets macOS Tahoe 26 or newer and checks for Apple’s `/usr/lib/ssh-keychain.dylib`.
+2. On the welcome screen, press `p` to run the local preflight. Automatic Secure Enclave/provider enrollment targets macOS Tahoe 26 or newer and checks for Apple’s `/usr/lib/ssh-keychain.dylib`.
 3. Choose direct SSH or WireGuard-over-SSH. For WireGuard, bring up each peer in its own WireGuard client, record the mini’s peer-network IP in the wizard, and keep each private key only on its own device. The wizard does not collect WireGuard private keys. Inspect the SSH connection and accept the mini’s host key over an independent channel.
-4. Enroll a new SSH-specific `ecdsa-sk` identity. A website passkey saved in Apple Passwords is a browser/WebAuthn credential and is not automatically an OpenSSH key.
-5. Install only the public key, apply the marked SSH config block, and test key-only authentication.
+4. Enroll a new SSH-specific `ecdsa-sk` identity with `e`. A website passkey saved in Apple Passwords is a browser/WebAuthn credential and is not automatically an OpenSSH key. The wizard requires the enrollment preflight to pass before creating this identity.
+5. Copy only the public key to the mini with `i`, preview and apply the marked SSH config block with `a`, and test key-only authentication with `v`.
 6. Install Ollama and llama.cpp natively on the mini. Keep both servers bound to `127.0.0.1`; set `OLLAMA_HOST=127.0.0.1:11434` and `OLLAMA_MODELS` to the separate Ollama directory. Set `HF_HOME` to the Hugging Face root and `HF_HUB_CACHE` to its `hub` child if a process needs that cache.
-7. Preview each `rsync` migration, then explicitly confirm it. Ollama and Hugging Face data go to separate sibling directories. Rerun a copy safely after an interruption.
-8. Open the loopback-only SSH tunnels and verify:
+7. Preview each `rsync` migration with `o` or `h`, then explicitly confirm it by pressing `O` or `H` twice. Ollama and Hugging Face data go to separate sibling directories. Rerun a copy safely after an interruption.
+8. Open the loopback-only SSH tunnels with `t` and verify the endpoints with `v`:
    - `http://127.0.0.1:11434/api/tags`
    - `http://127.0.0.1:9931/v1/models`
 
-The first endpoint is for Ollama-aware clients. The second is the OpenAI-compatible llama.cpp base path. GitHub Copilot can use these endpoints only in a version/configuration that explicitly supports custom or bring-your-own-key model providers.
+The first URL is an Ollama verification endpoint; Ollama-aware clients normally use `http://127.0.0.1:11434` as their base URL. The second is a llama.cpp OpenAI-compatible verification endpoint; clients normally use `http://127.0.0.1:9931/v1` as their base URL. GitHub Copilot can use these endpoints only in a version/configuration that explicitly supports custom or bring-your-own-key model providers.
 
 ## Usage sequence
 
@@ -109,12 +122,12 @@ At no point does the sequence delete source models, upload a private SSH key, or
 
 ## Trust and security boundaries
 
-- Apple’s system binaries under `/usr/bin`, not a replacement SSH implementation, are used for SSH operations.
+- Apple’s system SSH binaries, not a replacement SSH implementation, are used for SSH operations. The preflight also checks the required tools under `/usr/bin` and `/usr/sbin`.
 - WireGuard is an optional private underlay for SSH. The SSH host becomes the mini’s WireGuard peer IP, but Ollama and llama.cpp still bind to the mini’s `127.0.0.1` and are exposed only through SSH loopback forwards. Do not route model ports directly over WireGuard.
 - Provider-based enrollment and initial SSH trust are interactive. The TUI temporarily yields control to the external process and restores the full-screen interface afterward.
 - Service ports remain loopback-only on the mini and client. The SSH process forwards `127.0.0.1:11434` and `127.0.0.1:9931`; it never listens on `0.0.0.0`.
 - `~/.ssh/config` is updated atomically, only between `# BEGIN model-server-wizard managed block` and `# END model-server-wizard managed block`. Existing unmanaged entries remain intact.
-- Inputs with command or newline injection characters are rejected. Remote paths and identities are passed as quoted shell fragments where a remote shell is unavoidable; local paths are passed as process arguments.
+- Inputs containing command or newline injection characters are rejected where the wizard validates aliases, hosts, account names, and remote paths. Local path arguments do not pass through a local shell. Remote commands are passed to SSH as quoted shell fragments where a remote shell is unavoidable.
 - Migration commands intentionally omit `--delete`. The wizard never removes, overwrites, or rewrites source models except where the normal `rsync` copy semantics update the destination.
 - No private key, credential, passkey secret, or model content is stored in this source module. The private SSH identity remains in the client’s SSH directory.
 
@@ -124,7 +137,7 @@ This wizard is not a firewall, SSH server hardening tool, malware scanner, or ba
 
 - Automatic provider checks and enrollment target macOS Tahoe 26 or newer on the client. Older macOS or a missing provider produces a preflight error; enroll an SSH FIDO identity manually using the supported Apple or OpenSSH workflow instead.
 - Remote Login, hardware/TID token approval, model downloads, engine installation, and launchd service configuration remain manual. The wizard does not guess a model filename or daemon configuration.
-- `rsync`, `ssh`, `ssh-keygen`, `ssh-copy-id`, `curl`, and `lsof` commands must be available as shown by preflight. A command that is absent or unsupported is explained rather than silently replaced.
+- `rsync`, `ssh`, `ssh-keygen`, `ssh-copy-id`, `curl`, and `lsof` must be available at the absolute paths shown by the preflight. Missing prerequisites are reported rather than silently replaced.
 - Native Metal acceleration requires native Ollama and llama.cpp on the mini. This setup deliberately does not containerize either engine.
 - GitHub Copilot support for custom model endpoints depends on the current product plan and client feature availability; the local endpoints do not grant that capability.
 
