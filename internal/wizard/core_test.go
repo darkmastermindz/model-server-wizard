@@ -81,6 +81,26 @@ func TestPrepareLocalDirectoriesCreatesSeparateStores(t *testing.T) {
 	}
 }
 
+func TestServerRootValidationUsesNativePlatformPaths(t *testing.T) {
+	for _, test := range []struct {
+		goos  string
+		path  string
+		valid bool
+	}{
+		{"linux", "/srv/ai-models", true},
+		{"darwin", "/Users/mini/ai-models", true},
+		{"windows", `C:\AI Models\models`, true},
+		{"windows", `\\server\share\models`, true},
+		{"linux", `relative/models`, false},
+		{"windows", `models`, false},
+		{"windows", "C:\nmodels", false},
+	} {
+		if got := IsSafeServerRoot(test.path, test.goos); got != test.valid {
+			t.Errorf("IsSafeServerRoot(%q, %q) = %v, want %v", test.path, test.goos, got, test.valid)
+		}
+	}
+}
+
 func TestWireGuardTransportUsesPeerIPForSSHOnly(t *testing.T) {
 	c := validConfig()
 	c.Transport = "wireguard-ssh"

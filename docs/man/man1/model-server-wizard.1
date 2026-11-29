@@ -32,9 +32,14 @@ If
 is omitted, the wizard uses the saved role from its configuration file and defaults to client mode.
 .SH KEY BINDINGS
 In the terminal interface, the footer displays the commands available for the current step.
+The TUI header displays the detected operating system, architecture, and active role.
+Client and server modes are available on macOS, Linux, and Windows.
+.TP
+.B Mouse
+Click an adjacent or completed step in the left sidebar. The mouse wheel moves backward or forward one step.
 .TP
 .B r
-On the welcome screen, switch between client and server mode.
+Switch between client and server mode from the welcome screen.
 .TP
 .B p
 Run the role-specific preflight or probe native engines, depending on the current step.

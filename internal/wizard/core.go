@@ -74,8 +74,8 @@ func (c Config) Validate() error {
 	}
 	if c.Role == "server" {
 		switch {
-		case !IsSafeRemotePath(c.RemoteRoot):
-			return errors.New("remote model root must be an absolute path using letters, digits, slash, dot, underscore, plus, hyphen, or tilde")
+		case !IsSafeServerRoot(c.RemoteRoot, runtime.GOOS):
+			return errors.New("server model root must be an absolute native path without control characters")
 		default:
 			return nil
 		}
@@ -112,6 +112,18 @@ func (c Config) Validate() error {
 
 func IsSafeLocalPath(value string) bool {
 	return value != "" && !strings.ContainsRune(value, '\x00') && !hasControl(value)
+}
+
+func IsSafeServerRoot(value, goos string) bool {
+	if !IsSafeLocalPath(value) {
+		return false
+	}
+	expanded := ExpandHome(value)
+	if goos == "windows" {
+		return regexp.MustCompile(`^[A-Za-z]:[\\/](.*)$`).MatchString(expanded) ||
+			strings.HasPrefix(expanded, `\\`)
+	}
+	return filepath.IsAbs(expanded)
 }
 
 func IsSafeRemotePath(value string) bool {
@@ -478,10 +490,12 @@ func PrepareLocalDirectories(c Config) ([]string, error) {
 
 func LocalServerPreflight(_ Config) []CheckResult {
 	results := []CheckResult{}
-	if runtime.GOOS != "darwin" {
-		results = append(results, CheckResult{OK: false, Message: "Local server setup is available only on macOS."})
+	results = append(results, CheckResult{OK: true, Message: "Local server platform detected: " + runtime.GOOS + " " + runtime.GOARCH + "."})
+	tools := []string{"curl"}
+	if runtime.GOOS != "windows" {
+		tools = append(tools, "lsof")
 	}
-	for _, name := range []string{"curl", "lsof"} {
+	for _, name := range tools {
 		if path, ok := resolveTool(name); !ok {
 			results = append(results, CheckResult{OK: false, Message: name + " is unavailable."})
 		} else {
@@ -499,10 +513,16 @@ func LocalServerPreflight(_ Config) []CheckResult {
 }
 
 func LocalEngineProbeCommand() Command {
+	if runtime.GOOS == "windows" {
+		return Command{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-Command", "Get-Command ollama,llama-server -ErrorAction SilentlyContinue | Select-Object Name,Source; Get-NetTCPConnection -State Listen -LocalPort 11434,9931 -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,OwningProcess"},
+		}
+	}
 	return Command{
-		Name: "/bin/zsh",
+		Name: "/bin/sh",
 		Args: []string{
-			"-lc",
+			"-c",
 			"printf 'ollama='; command -v ollama || true; printf '\\nllama-server='; command -v llama-server || true; printf '\\nlisteners:\\n'; LSOF=$(command -v lsof || printf /usr/sbin/lsof); \"$LSOF\" -nP -iTCP:11434 -iTCP:9931 -sTCP:LISTEN || true",
 		},
 	}
@@ -525,7 +545,12 @@ func MissingPrerequisitePackages(role string) []string {
 			"ollama":       "ollama",
 			"llama-server": "llama.cpp",
 		}
-		names = []string{"curl", "lsof", "ollama", "llama-server"}
+		names = []string{"curl", "ollama", "llama-server"}
+		delete(tools, "lsof")
+		if runtime.GOOS != "windows" {
+			names = append(names, "lsof")
+			tools["lsof"] = "lsof"
+		}
 	}
 	packages := []string{}
 	seen := map[string]bool{}
@@ -545,7 +570,7 @@ func MissingPrerequisitePackages(role string) []string {
 func PrerequisiteInstallCommand(role string) (Command, []string) {
 	packages := MissingPrerequisitePackages(role)
 	if len(packages) == 0 {
-		return Command{Name: "/usr/bin/true"}, packages
+		return Command{Name: ToolPath("true")}, packages
 	}
 	if runtime.GOOS != "darwin" {
 		return Command{Name: ""}, packages

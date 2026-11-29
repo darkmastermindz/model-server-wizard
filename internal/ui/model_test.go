@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -38,5 +39,44 @@ func TestServerRoleUsesServerStepsAndOnlyStorageInput(t *testing.T) {
 	updated := updatedModel.(Model)
 	if updated.step != 5 {
 		t.Fatalf("server did not advance to directory setup: step %d", updated.step)
+	}
+}
+
+func TestNonMacHostUsesClientRoleAndAccuratePlatformText(t *testing.T) {
+	if got := hostPlatformFor("linux", "arm64"); got != "Linux arm64" {
+		t.Fatalf("Linux platform label = %q", got)
+	}
+	if got := hostPlatformFor("windows", "amd64"); got != "Windows amd64" {
+		t.Fatalf("Windows platform label = %q", got)
+	}
+	if help := welcomeHelp("linux"); !strings.Contains(help, "switch role") {
+		t.Fatalf("Linux help does not advertise server mode switch: %q", help)
+	}
+}
+
+func TestMouseSidebarNavigatesOneStepAtATime(t *testing.T) {
+	model := NewModel("client")
+	updated, _ := model.Update(tea.MouseMsg{
+		X: 5, Y: 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	})
+	next := updated.(Model)
+	if next.step != 1 {
+		t.Fatalf("mouse did not advance from welcome to configuration: step %d", next.step)
+	}
+
+	updated, _ = next.Update(tea.MouseMsg{
+		X: 5, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress,
+	})
+	if got := updated.(Model).step; got != 0 {
+		t.Fatalf("mouse did not return to welcome: step %d", got)
+	}
+}
+
+func TestEscapeReturnsFromConfiguration(t *testing.T) {
+	model := NewModel("client")
+	model.step = 1
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if got := updated.(Model).step; got != 0 {
+		t.Fatalf("escape did not return from configuration: step %d", got)
 	}
 }
