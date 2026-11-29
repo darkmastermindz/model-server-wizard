@@ -123,7 +123,7 @@ func IsSafeServerRoot(value, goos string) bool {
 		return regexp.MustCompile(`^[A-Za-z]:[\\/](.*)$`).MatchString(expanded) ||
 			strings.HasPrefix(expanded, `\\`)
 	}
-	return filepath.IsAbs(expanded)
+	return strings.HasPrefix(expanded, "/")
 }
 
 func IsSafeRemotePath(value string) bool {

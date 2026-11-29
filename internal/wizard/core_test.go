@@ -3,6 +3,7 @@ package wizard
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,7 +52,7 @@ func TestConfigAcceptsIPv6HostAndPaths(t *testing.T) {
 }
 
 func TestServerConfigRequiresOnlyLocalStorageSettings(t *testing.T) {
-	c := Config{Role: "server", RemoteRoot: "/srv/ai-models"}
+	c := Config{Role: "server", RemoteRoot: t.TempDir()}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("server config rejected valid local settings: %v", err)
 	}
@@ -155,6 +156,9 @@ func TestManagedSSHConfigIsIsolatedAndReplaced(t *testing.T) {
 }
 
 func TestApplyManagedSSHConfigPreservesPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission-bit preservation is not applicable on Windows")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config")
 	if err := os.WriteFile(path, []byte("Host existing\n"), 0640); err != nil {
