@@ -160,14 +160,21 @@ func ToolPath(name string) string {
 }
 
 func resolveTool(name string) (string, bool) {
-	candidates := []string{
-		"/usr/bin/" + name,
-		"/usr/sbin/" + name,
-		"/opt/homebrew/bin/" + name,
-		"/opt/homebrew/sbin/" + name,
-		"/usr/local/bin/" + name,
-		"/usr/local/sbin/" + name,
+	candidates := []string{}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates,
+			filepath.Join(os.Getenv("ProgramFiles"), "Git", "usr", "bin", name+".exe"),
+			filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", name+".exe"),
+		)
 	}
+	candidates = append(candidates,
+		"/usr/bin/"+name,
+		"/usr/sbin/"+name,
+		"/opt/homebrew/bin/"+name,
+		"/opt/homebrew/sbin/"+name,
+		"/usr/local/bin/"+name,
+		"/usr/local/sbin/"+name,
+	)
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode().Perm()&0111 != 0 {
 			return candidate, true
@@ -364,23 +371,24 @@ func RunCommand(command Command) (string, error) {
 func AppleProviderPreflight() []CheckResult {
 	results := []CheckResult{}
 	if runtime.GOOS != "darwin" {
-		return []CheckResult{{OK: false, Message: "Apple SSH provider enrollment is available only on macOS."}}
-	}
-	version, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output()
-	parsed := strings.TrimSpace(string(version))
-	major, majorErr := parseMajorVersion(parsed)
-	switch {
-	case err != nil || majorErr != nil:
-		results = append(results, CheckResult{OK: false, Message: "Could not determine the macOS version."})
-	case major < 26:
-		results = append(results, CheckResult{OK: false, Message: fmt.Sprintf("macOS %s is unsupported for automatic Apple-provider enrollment; use a manual FIDO key workflow.", parsed)})
-	default:
-		results = append(results, CheckResult{OK: true, Message: fmt.Sprintf("macOS %s meets the documented provider target.", parsed)})
-	}
-	if info, err := os.Stat(AppleSecurityKeyProvider); err != nil || info.IsDir() {
-		results = append(results, CheckResult{OK: false, Message: "Apple SecurityKeyProvider was not found at " + AppleSecurityKeyProvider + "."})
+		results = append(results, CheckResult{OK: true, Message: "Using a manual or platform-native SSH identity on " + runtime.GOOS + "; Apple provider enrollment is unavailable."})
 	} else {
-		results = append(results, CheckResult{OK: true, Message: "Apple SecurityKeyProvider exists at " + AppleSecurityKeyProvider + "."})
+		version, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output()
+		parsed := strings.TrimSpace(string(version))
+		major, majorErr := parseMajorVersion(parsed)
+		switch {
+		case err != nil || majorErr != nil:
+			results = append(results, CheckResult{OK: false, Message: "Could not determine the macOS version."})
+		case major < 26:
+			results = append(results, CheckResult{OK: false, Message: fmt.Sprintf("macOS %s is unsupported for automatic Apple-provider enrollment; use a manual FIDO key workflow.", parsed)})
+		default:
+			results = append(results, CheckResult{OK: true, Message: fmt.Sprintf("macOS %s meets the documented provider target.", parsed)})
+		}
+		if info, err := os.Stat(AppleSecurityKeyProvider); err != nil || info.IsDir() {
+			results = append(results, CheckResult{OK: false, Message: "Apple SecurityKeyProvider was not found at " + AppleSecurityKeyProvider + "."})
+		} else {
+			results = append(results, CheckResult{OK: true, Message: "Apple SecurityKeyProvider exists at " + AppleSecurityKeyProvider + "."})
+		}
 	}
 	for _, name := range []string{"ssh", "ssh-keygen", "ssh-copy-id", "rsync", "curl", "lsof"} {
 		if path, ok := resolveTool(name); !ok {
@@ -538,6 +546,9 @@ func PrerequisiteInstallCommand(role string) (Command, []string) {
 	packages := MissingPrerequisitePackages(role)
 	if len(packages) == 0 {
 		return Command{Name: "/usr/bin/true"}, packages
+	}
+	if runtime.GOOS != "darwin" {
+		return Command{Name: ""}, packages
 	}
 	packageArgs := ""
 	for _, packageName := range packages {

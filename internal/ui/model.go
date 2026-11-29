@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -297,6 +298,10 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setStatus(true, "All Homebrew-installable prerequisites are already available.")
 			return m, nil
 		}
+		if command.Name == "" {
+			m.setStatus(false, "Automatic Homebrew installation is available only on macOS. Install these prerequisites with your platform package manager: "+strings.Join(packages, ", ")+".")
+			return m, nil
+		}
 		if m.confirmAction != "install-prerequisites" {
 			m.confirmAction = "install-prerequisites"
 			m.setStatus(false, "Install Homebrew if missing and install: "+strings.Join(packages, ", ")+". Press b again to accept and start the interactive installation.")
@@ -354,7 +359,11 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case 3:
 		if key == "e" {
 			if !m.preflightOK {
-				m.setStatus(false, "Run the Apple OpenSSH preflight on the SSH identity step and resolve provider errors before enrollment. Nothing was created.")
+				if runtime.GOOS != "darwin" {
+					m.setStatus(false, "Automatic Apple enrollment is macOS-only. Create a platform SSH identity manually, set its path in the configuration, then continue.")
+				} else {
+					m.setStatus(false, "Run the Apple OpenSSH preflight on the welcome step and resolve provider errors before enrollment. Nothing was created.")
+				}
 				return m, nil
 			}
 			return m, m.execInteractive("SSH-specific FIDO identity enrollment completed.", wizard.EnrollCommand(m.config))

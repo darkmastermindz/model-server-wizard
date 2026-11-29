@@ -14,7 +14,7 @@ package_name="model-server-wizard_${version}_${goos}_${goarch}"
 package_dir="$output_dir/$package_name"
 
 case "$goos/$goarch" in
-  darwin/amd64|darwin/arm64) ;;
+  darwin/amd64|darwin/arm64|linux/amd64|linux/arm64|windows/amd64|windows/arm64) ;;
   *)
     printf 'unsupported packaging target: %s/%s\n' "$goos" "$goarch" >&2
     exit 2
@@ -24,16 +24,22 @@ esac
 rm -rf "$package_dir"
 mkdir -p "$package_dir/bin" "$package_dir/share/man/man1"
 
+binary_name=model-server-wizard
+if [[ "$goos" == windows ]]; then
+  binary_name+=.exe
+fi
+
 CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
   go build -trimpath -ldflags="-s -w -buildid=" \
-  -o "$package_dir/bin/model-server-wizard" \
+  -o "$package_dir/bin/$binary_name" \
   ./cmd/model-server-wizard
 install -m 0644 README.md "$package_dir/README.md"
 install -m 0644 docs/man/man1/model-server-wizard.1 \
   "$package_dir/share/man/man1/model-server-wizard.1"
 
-tar -C "$output_dir" -czf "$output_dir/$package_name.tar.gz" "$package_name"
-shasum -a 256 "$output_dir/$package_name.tar.gz" >"$output_dir/$package_name.tar.gz.sha256"
+archive="$output_dir/$package_name.tar.gz"
+tar -C "$output_dir" -czf "$archive" "$package_name"
+shasum -a 256 "$archive" >"$archive.sha256"
 rm -rf "$package_dir"
 
-printf '%s\n' "$output_dir/$package_name.tar.gz"
+printf '%s\n' "$archive"
