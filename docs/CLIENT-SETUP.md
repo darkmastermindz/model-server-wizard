@@ -1,0 +1,157 @@
+# Client setup with the TUI
+
+[← README](../README.md) · [Server setup guide →](SERVER-SETUP.md)
+
+Use client mode on the computer that will own SSH credentials, hold optional local model stores, and open private tunnels to the server.
+
+## 1. Prepare the server
+
+Before starting client mode:
+
+- Enable OpenSSH Server on the model host:
+  - macOS: **System Settings → General → Sharing → Remote Login**
+  - Linux: install/enable the distribution's OpenSSH Server package
+  - Windows: enable **OpenSSH Server** in Windows optional features or capabilities
+- Restrict SSH access to a trusted server account.
+- Install and start Ollama and llama.cpp on the server, or complete [server setup](SERVER-SETUP.md) first.
+- Confirm both services bind to `127.0.0.1`: Ollama on `11434`, llama.cpp on `9931`.
+
+Keep console or password access available until the new key-only SSH path works.
+
+## 2. Start client mode
+
+Run:
+
+```sh
+model-server-wizard -role=client
+```
+
+The header shows the detected operating system, architecture, and role. If the binary starts in another role, press `r` on **Welcome**.
+
+On this screen:
+
+- Press `p` for the OpenSSH/client preflight.
+- Press `b` to preview missing tools. On macOS, press `b` a second time to approve Homebrew installation. On Linux or Windows, install the listed tools with the native package manager.
+- Press `Enter` to continue.
+
+## 3. Client + server
+
+Enter and check each field. Treat these as examples, not deployment defaults:
+
+| Field | What to enter |
+|---|---|
+| SSH alias | Example `studio-server`. **Change it** unless this is intentionally the local alias. |
+| Server host / IP | Example `studio-server.local` or `192.168.1.50`. **Change it** to the server's actual direct-SSH hostname/IP. |
+| Server WireGuard IP | Example `10.44.0.2`. Leave empty for direct SSH; for WireGuard-over-SSH, **change it** to the actual server peer IP. |
+| Server username | Example `alex`. **Change it** to the exact SSH account; capitalization may matter. |
+| Remote model root | Examples `/srv/ai-models` (Linux), `/Users/alex/ai-models` (macOS), or `C:\AI\Models` (Windows). **Change it** to an absolute writable server path. |
+| SSH private key path | Example `~/.ssh/id_ecdsa_sk_studio-server`. **Change it** for your identity name/location. Use the private file, not `.pub`; Windows example `C:\Users\alex\.ssh\id_ed25519`. |
+| Local Ollama store | Example `~/.ollama/models`. Keep only if that is the real client store. |
+| Local Hugging Face cache | Example `~/.cache/huggingface/hub`. Keep only if that is the real client cache. |
+
+Before continuing, verify that the direct host and WireGuard IP are not swapped, the username and root path exist on the intended server, and the two local store paths are different directories.
+
+Use `Tab`/`Down` and `Shift+Tab`/`Up` to move through fields. Press `Ctrl+S` to save the configuration. Press `Enter` to validate and continue; `Esc` returns to Welcome.
+
+## 4. Route + Login
+
+- Keep direct SSH unless WireGuard is already configured.
+- Press `w` to switch transport modes.
+- For WireGuard-over-SSH, bring up WireGuard separately and enter the server's peer IP first.
+- Press `c` to run the interactive trust connection.
+- Verify the server host fingerprint through an independent trusted channel, then accept it.
+
+WireGuard transports SSH. It does not expose Ollama or llama.cpp directly.
+
+## 5. SSH identity
+
+On macOS:
+
+1. Run the Welcome preflight and resolve provider errors.
+2. Press `e` to request an SSH-specific `ecdsa-sk` identity.
+3. Complete Touch ID/user-presence approval.
+
+On Linux or Windows:
+
+1. Automatic Apple Secure Enclave enrollment is unavailable.
+2. Create or select a platform OpenSSH identity, for example with `ssh-keygen`.
+3. Ensure the private-key path from the configuration step points to that identity.
+4. Continue without pressing `e`.
+
+A website passkey in a password manager is not automatically an OpenSSH key.
+
+## 6. Install identity
+
+1. Press `i` to run `ssh-copy-id` and install only the public key on the server.
+2. Press `a` to preview the managed block for `~/.ssh/config`.
+3. Press `a` again to accept and atomically update only the marked block.
+4. Press `v` to test key-only login through the alias.
+
+Do not continue until `v` succeeds. The original console/password access remains the recovery route.
+
+## 7. Separate stores
+
+Press `m` to create sibling remote directories:
+
+```text
+<remote-root>/ollama
+<remote-root>/huggingface/hub
+```
+
+The layouts are deliberately not merged.
+
+## 8. Native engines
+
+Press `p` to inspect the server:
+
+- `ollama` executable
+- `llama-server` executable
+- listeners on `127.0.0.1:11434` and `127.0.0.1:9931`
+
+If either engine or listener is missing, complete [server setup](SERVER-SETUP.md), then return to this step.
+
+## 9. Copy models
+
+For each store:
+
+1. Press `o` for an Ollama dry-run preview or `h` for a Hugging Face dry-run preview.
+2. Read the itemized preview.
+3. Press `O` or `H` once to request confirmation.
+4. Press the same uppercase key again to start the resumable copy.
+
+Copies omit `--delete`. Source models are preserved. Cancel with `Ctrl+C`, then repeat the same preview/copy step to resume.
+
+## 10. Private tunnels
+
+Press `t` to open:
+
+```text
+127.0.0.1:11434 -> server 127.0.0.1:11434
+127.0.0.1:9931  -> server 127.0.0.1:9931
+```
+
+The SSH process remains foreground. Press `Ctrl+C` in that process to return to the TUI.
+
+## 11. Verify
+
+Press `v`. Both checks should succeed:
+
+- `http://127.0.0.1:11434/api/tags`
+- `http://127.0.0.1:9931/v1/models`
+
+Client base URLs are:
+
+- Ollama: `http://127.0.0.1:11434`
+- llama.cpp/OpenAI-compatible: `http://127.0.0.1:9931/v1`
+
+Press `q` to finish.
+
+## Recovery
+
+- Navigate backward with `←`, `Esc`, or a completed sidebar step.
+- Click adjacent/completed steps, or use the mouse wheel to move between steps.
+- If alias login fails, retain the old connection path and verify the exact `IdentityFile`.
+- If `~/.ssh/config` is malformed, repair only the marked wizard block.
+- If a model copy targets the wrong path, stop and correct the root before copying again.
+
+[← README](../README.md) · [Set up the server first →](SERVER-SETUP.md)

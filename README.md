@@ -9,6 +9,13 @@ The same binary supports two roles:
 
 On macOS, the wizard can install missing Homebrew packages, including Ollama and llama.cpp, after explicit confirmation. It does **not** configure or start services, install WireGuard, enable the SSH server, or create service definitions; those steps remain platform-specific manual work. Client-to-server orchestration uses the server's existing OpenSSH service rather than a separate wizard daemon or model API.
 
+## Step-by-step TUI guides
+
+- [Client setup](docs/CLIENT-SETUP.md) — SSH trust, identity, model migration, private tunnels, and endpoint verification.
+- [Server setup](docs/SERVER-SETUP.md) — platform prerequisites, local stores, native engines, listener checks, and service persistence.
+
+The guides link to each other and follow the exact TUI step/key sequence for macOS, Linux, and Windows.
+
 ## Build and run
 
 Requires the latest stable Go release (currently 1.27.4). Build from source:
