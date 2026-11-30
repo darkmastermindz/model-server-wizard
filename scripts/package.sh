@@ -39,7 +39,11 @@ install -m 0644 docs/man/man1/model-server-wizard.1 \
 
 archive="$output_dir/$package_name.tar.gz"
 tar -C "$output_dir" -czf "$archive" "$package_name"
-shasum -a 256 "$archive" >"$archive.sha256"
+if command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 "$archive" >"$archive.sha256"
+else
+  sha256sum "$archive" >"$archive.sha256"
+fi
 rm -rf "$package_dir"
 
 printf '%s\n' "$archive"

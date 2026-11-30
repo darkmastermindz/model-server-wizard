@@ -54,5 +54,9 @@ if [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:
   xcrun stapler validate "$pkg"
 fi
 
-shasum -a 256 "$pkg" >"$pkg.sha256"
+if command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 "$pkg" >"$pkg.sha256"
+else
+  sha256sum "$pkg" >"$pkg.sha256"
+fi
 printf '%s\n' "$pkg"
