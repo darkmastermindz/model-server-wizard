@@ -38,16 +38,16 @@ On this screen:
 
 Enter and check each field. Treat these as examples, not deployment defaults:
 
-| Field | What to enter |
-|---|---|
-| SSH alias | Example `studio-server`. **Change it** unless this is intentionally the local alias. |
-| Server host / IP | Example `studio-server.local` or `192.168.1.50`. **Change it** to the server's actual direct-SSH hostname/IP. |
-| Server WireGuard IP | Example `10.44.0.2`. Leave empty for direct SSH; for WireGuard-over-SSH, **change it** to the actual server peer IP. |
-| Server username | Example `alex`. **Change it** to the exact SSH account; capitalization may matter. |
-| Remote model root | Examples `/srv/ai-models` (Linux), `/Users/alex/ai-models` (macOS), or `C:\AI\Models` (Windows). **Change it** to an absolute writable server path. |
-| SSH private key path | Example `~/.ssh/id_ecdsa_sk_studio-server`. **Change it** for your identity name/location. Use the private file, not `.pub`; Windows example `C:\Users\alex\.ssh\id_ed25519`. |
-| Local Ollama store | Example `~/.ollama/models`. Keep only if that is the real client store. |
-| Local Hugging Face cache | Example `~/.cache/huggingface/hub`. Keep only if that is the real client cache. |
+| Field | What to enter | Command to find or verify the value |
+|---|---|---|
+| SSH alias | Example `studio-server`. **Change it** unless this is intentionally the local alias. | macOS/Linux: `ssh -G studio-server \| sed -n 's/^hostname /hostname /p'` (replace `studio-server` to inspect an existing alias). If blank, choose the new alias yourself. |
+| Server host / IP | Example `studio-server.local` or `192.168.1.50`. **Change it** to the server's actual direct-SSH hostname/IP. | On the server, macOS/Linux: `hostname`; or `ip addr` / `ifconfig`. Windows: `hostname` and `Get-NetIPAddress`. From the client, verify DNS or reachability with `ping <host>` and `ssh <user>@<host>`. |
+| Server WireGuard IP | Example `10.44.0.2`. Leave empty for direct SSH; for WireGuard-over-SSH, **change it** to the actual server peer IP. | Run `wg show` on the WireGuard server, or inspect the server peer's `Address = ...` value in its WireGuard configuration. `hostname -I`/`ip addr` on Linux or `Get-NetIPAddress` on Windows can confirm the assigned interface address. |
+| Server username | Example `alex`. **Change it** to the exact SSH account; capitalization may matter. | macOS/Linux server: `whoami`; Windows server: `$env:USERNAME` or `whoami`. Use this result while connected to the account that owns the model services. |
+| Remote model root | Examples `/srv/ai-models` (Linux), `/Users/alex/ai-models` (macOS), or `C:\AI\Models` (Windows). **Change it** to an absolute writable server path. | macOS/Linux: `printf '%s\n' "$HOME"; mkdir -p /chosen/root && test -w /chosen/root`. Windows: `mkdir C:\chosen\root; Test-Path C:\chosen\root -PathType Container`. Replace `/chosen/root`/`C:\chosen\root` with the proposed root. |
+| SSH private key path | Example `~/.ssh/id_ecdsa_sk_studio-server`. **Change it** for your identity name/location. Use the private file, not `.pub`; Windows example `C:\Users\alex\.ssh\id_ed25519`. | macOS/Linux: `ls -la ~/.ssh` then `ssh-keygen -y -f ~/.ssh/<private-key> >/dev/null`. Windows PowerShell: `Get-ChildItem $HOME\.ssh`; `ssh-keygen.exe -y -f "$HOME\.ssh\<private-key>" > $null`. |
+| Local Ollama store | Example `~/.ollama/models`. Keep only if that is the real client store. | macOS/Linux: `printf '%s\n' "${OLLAMA_MODELS:-$HOME/.ollama/models}"`; also `test -d "$HOME/.ollama/models"`. Windows: `$env:OLLAMA_MODELS`; if unset, inspect `$HOME\.ollama\models`. |
+| Local Hugging Face cache | Example `~/.cache/huggingface/hub`. Keep only if that is the real client cache. | macOS/Linux: `printf '%s\n' "${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}"`. Windows PowerShell: `if ($env:HF_HUB_CACHE) { $env:HF_HUB_CACHE } elseif ($env:HF_HOME) { Join-Path $env:HF_HOME hub } else { Join-Path $HOME '.cache\huggingface\hub' }`. |
 
 Before continuing, verify that the direct host and WireGuard IP are not swapped, the username and root path exist on the intended server, and the two local store paths are different directories.
 
