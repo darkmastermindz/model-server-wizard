@@ -122,7 +122,7 @@ jobs:
             -P "$CERTIFICATE_PASSWORD" -T /usr/bin/productbuild -T /usr/bin/pkgbuild
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$RUNNER_TEMP" signing.keychain-db
-          identity=$(security find-identity -v -p codesigning signing.keychain-db |
+          identity=$(security find-identity -v -p basic signing.keychain-db |
             awk '/Developer ID Installer/{gsub(/[()]/, "", $2); print $2; exit}')
           test -n "$identity"
           echo "RESOLVED_MACOS_INSTALLER_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
