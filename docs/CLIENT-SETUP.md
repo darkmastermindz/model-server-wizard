@@ -2,7 +2,53 @@
 
 [← README](../README.md) · [Server setup guide →](SERVER-SETUP.md)
 
+Using UniFi Teleport? Follow the [Teleport VPN setup](UNIFI-TELEPORT-SETUP.md) before selecting `unifi-teleport-ssh`.
+
 Use client mode on the computer that will own SSH credentials, hold optional local model stores, and open private tunnels to the server.
+
+## Supported topology combinations
+
+| Client OS | Server OS | Direct SSH | WireGuard → SSH | UniFi Teleport → SSH |
+|---|---|:---:|:---:|:---:|
+| macOS | macOS | ✓ | ✓ | ✓ |
+| macOS | Linux | ✓ | ✓ | ✓ |
+| macOS | Windows | ✓ | ✓ | ✓ |
+| Linux | macOS | ✓ | ✓ | ✓ |
+| Linux | Linux | ✓ | ✓ | ✓ |
+| Linux | Windows | ✓ | ✓ | ✓ |
+| Windows | macOS | ✓ | ✓ | ✓ |
+| Windows | Linux | ✓ | ✓ | ✓ |
+| Windows | Windows | ✓ | ✓ | ✓ |
+
+Apple FIDO/Secure Enclave enrollment is the only macOS-client-specific transport step. The SSH/tunnel topology is available for every client/server pairing above.
+
+```mermaid
+flowchart LR
+    Client["Client<br/>macOS / Linux / Windows"]
+
+    subgraph Transport["Choose exactly one SSH path"]
+        Direct["Direct LAN"]
+        WG["WireGuard peer network"]
+        TP["UniFi Teleport VPN"]
+    end
+
+    SSH["OpenSSH<br/>port 22"]
+    Server["Server<br/>macOS / Linux / Windows"]
+    Ollama["Ollama<br/>127.0.0.1:11434"]
+    Llama["llama.cpp<br/>127.0.0.1:9931"]
+    CApps["Local client apps<br/>127.0.0.1 only"]
+
+    Client --> Direct --> SSH
+    Client --> WG --> SSH
+    Client --> TP --> SSH
+    SSH --> Server
+    SSH -->|"SSH -L forwards"| Ollama
+    SSH -->|"SSH -L forwards"| Llama
+    Ollama --> CApps
+    Llama --> CApps
+```
+
+See [server setup](SERVER-SETUP.md) for service-side combinations and [UniFi Teleport setup](UNIFI-TELEPORT-SETUP.md) for that transport.
 
 ## 1. Prepare the server
 
@@ -43,6 +89,7 @@ Enter and check each field. Treat these as examples, not deployment defaults:
 | SSH alias | Example `studio-server`. **Change it** unless this is intentionally the local alias. | macOS/Linux: `ssh -G studio-server \| sed -n 's/^hostname /hostname /p'` (replace `studio-server` to inspect an existing alias). If blank, choose the new alias yourself. |
 | Server host / IP | Example `studio-server.local` or `192.168.1.50`. **Change it** to the server's actual direct-SSH hostname/IP. | On the server, macOS/Linux: `hostname`; or `ip addr` / `ifconfig`. Windows: `hostname` and `Get-NetIPAddress`. From the client, verify DNS or reachability with `ping <host>` and `ssh <user>@<host>`. |
 | Server WireGuard IP | Example `10.44.0.2`. Leave empty for direct SSH; for WireGuard-over-SSH, **change it** to the actual server peer IP. | Run `wg show` on the WireGuard server, or inspect the server peer's `Address = ...` value in its WireGuard configuration. `hostname -I`/`ip addr` on Linux or `Get-NetIPAddress` on Windows can confirm the assigned interface address. |
+| UniFi Teleport host / IP | Example `192.168.1.50` or `studio-server.local`. Leave empty unless UniFi Teleport is selected; **change it** to the server address reachable after Teleport connects. | Connect Teleport first, then use the UniFi client/device details to find the server's LAN address. Confirm with `ping <host>` and `ssh <user>@<host>`. Do not enter a Teleport invite/token. |
 | Server username | Example `alex`. **Change it** to the exact SSH account; capitalization may matter. | macOS/Linux server: `whoami`; Windows server: `$env:USERNAME` or `whoami`. Use this result while connected to the account that owns the model services. |
 | Remote model root | Examples `/srv/ai-models` (Linux), `/Users/alex/ai-models` (macOS), or `C:\AI\Models` (Windows). **Change it** to an absolute writable server path. | macOS/Linux: `printf '%s\n' "$HOME"; mkdir -p /chosen/root && test -w /chosen/root`. Windows: `mkdir C:\chosen\root; Test-Path C:\chosen\root -PathType Container`. Replace `/chosen/root`/`C:\chosen\root` with the proposed root. |
 | SSH private key path | Example `~/.ssh/id_ecdsa_sk_studio-server`. **Change it** for your identity name/location. Use the private file, not `.pub`; Windows example `C:\Users\alex\.ssh\id_ed25519`. | macOS/Linux: `ls -la ~/.ssh` then `ssh-keygen -y -f ~/.ssh/<private-key> >/dev/null`. Windows PowerShell: `Get-ChildItem $HOME\.ssh`; `ssh-keygen.exe -y -f "$HOME\.ssh\<private-key>" > $null`. |
@@ -56,12 +103,13 @@ Use `Tab`/`Down` and `Shift+Tab`/`Up` to move through fields. Press `Ctrl+S` to 
 ## 4. Route + Login
 
 - Keep direct SSH unless WireGuard is already configured.
-- Press `w` to switch transport modes.
+- Press `w` to cycle `direct-ssh`, `wireguard-ssh`, and `unifi-teleport-ssh`.
 - For WireGuard-over-SSH, bring up WireGuard separately and enter the server's peer IP first.
+- For UniFi Teleport-over-SSH, connect through the UniFi Teleport client first and enter the server's LAN/Teleport-reachable host or IP.
 - Press `c` to run the interactive trust connection.
 - Verify the server host fingerprint through an independent trusted channel, then accept it.
 
-WireGuard transports SSH. It does not expose Ollama or llama.cpp directly.
+WireGuard and UniFi Teleport transport SSH only. They do not expose Ollama or llama.cpp directly, and model ports remain SSH loopback forwards.
 
 ## 5. SSH identity
 
@@ -155,3 +203,5 @@ Press `q` to finish.
 - If a model copy targets the wrong path, stop and correct the root before copying again.
 
 [← README](../README.md) · [Set up the server first →](SERVER-SETUP.md)
+
+[UniFi Teleport setup](UNIFI-TELEPORT-SETUP.md)

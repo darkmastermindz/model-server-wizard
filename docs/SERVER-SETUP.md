@@ -2,7 +2,72 @@
 
 [← README](../README.md) · [Client setup guide →](CLIENT-SETUP.md)
 
+For client connectivity through Ubiquiti infrastructure, see [UniFi Teleport VPN setup](UNIFI-TELEPORT-SETUP.md). Teleport carries SSH only; model ports remain loopback-only.
+
 Use server mode on the host that will run Ollama and llama.cpp. It supports macOS, Linux, and Windows. Apple Silicon macOS can additionally use native Metal acceleration.
+
+## Supported server combinations
+
+```mermaid
+flowchart TB
+    Clients["Clients<br/>macOS / Linux / Windows"]
+    Direct["Direct LAN"]
+    WG["WireGuard"]
+    TP["UniFi Teleport"]
+
+    subgraph macOS["macOS server"]
+        MSSH["OpenSSH"]
+        Metal["Metal / native acceleration"]
+        MOllama["Ollama<br/>127.0.0.1:11434"]
+        MLlama["llama.cpp<br/>127.0.0.1:9931"]
+        MOllama --> Metal
+        MLlama --> Metal
+    end
+
+    subgraph Linux["Linux server"]
+        LSSH["OpenSSH"]
+        LOllama["Ollama<br/>127.0.0.1:11434"]
+        LLlama["llama.cpp<br/>127.0.0.1:9931"]
+    end
+
+    subgraph Windows["Windows server"]
+        WSSH["OpenSSH"]
+        WOllama["Ollama<br/>127.0.0.1:11434"]
+        WLlama["llama.cpp<br/>127.0.0.1:9931"]
+    end
+
+    Clients --> Direct
+    Clients --> WG
+    Clients --> TP
+    Direct --> MSSH
+    Direct --> LSSH
+    Direct --> WSSH
+    WG --> MSSH
+    WG --> LSSH
+    WG --> WSSH
+    TP --> MSSH
+    TP --> LSSH
+    TP --> WSSH
+    MSSH --> MOllama
+    MSSH --> MLlama
+    LSSH --> LOllama
+    LSSH --> LLlama
+    WSSH --> WOllama
+    WSSH --> WLlama
+```
+
+Any client OS can use any server OS above. The server OS determines service persistence and acceleration choices; the client OS determines local SSH identity/tooling. The only invalid combination is exposing model ports directly over LAN/VPN:
+
+```mermaid
+flowchart LR
+    C["Client"]
+    WAN["LAN / WireGuard / Teleport"]
+    APIs["0.0.0.0 ports 11434 / 9931"]
+    C -- "DO NOT route model APIs directly" --> WAN
+    WAN -.-x APIs
+```
+
+Use [Client setup](CLIENT-SETUP.md) for the selected transport and [UniFi Teleport setup](UNIFI-TELEPORT-SETUP.md) when applicable.
 
 ## 1. Enable SSH
 
@@ -160,7 +225,7 @@ Restart the service, then repeat **Native engines** and **Verify APIs**.
 
 ## 10. Enable the client
 
-Keep server APIs loopback-only. A client will reach them through SSH local forwards, not directly over LAN or WireGuard.
+Keep server APIs loopback-only. A client will reach them through SSH local forwards, not directly over LAN, WireGuard, or UniFi Teleport.
 
 Continue with the linked [client setup guide](CLIENT-SETUP.md) to:
 
@@ -178,3 +243,5 @@ Continue with the linked [client setup guide](CLIENT-SETUP.md) to:
 - If a client tunnel fails, verify OpenSSH is running and the loopback model services are healthy before changing client settings.
 
 [← README](../README.md) · [Configure the client next →](CLIENT-SETUP.md)
+
+[UniFi Teleport setup](UNIFI-TELEPORT-SETUP.md)
