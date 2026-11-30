@@ -36,6 +36,13 @@ ls dist/
 
 Archives contain the executable, README, man page, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on an operating system and architecture matching its target.
 
+Tagged `v*` releases use the separate `Distribution` workflow for native packaging, platform signing, notarization when configured, GitHub provenance attestations, aggregate checksums, and GitHub Release publishing. macOS releases include both:
+
+- `.pkg` installers signed with Developer ID Installer and notarized/stapled for Gatekeeper-friendly installation.
+- `.tar.gz` archives containing Developer ID Application-signed binaries and notarized macOS executables for Homebrew/advanced users.
+
+See [Release signing and verification](docs/SIGNING.md) for certificate setup, GitHub secrets, local signing, verification, and key rotation.
+
 ## Test with Apple Container
 
 Apple Container requires Apple Silicon and macOS 26 or newer. On a supported Mac, install and initialize it with:

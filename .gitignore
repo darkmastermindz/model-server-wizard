@@ -1,4 +1,8 @@
 /model-server-wizard
 /dist/
+*.p12
+*.pfx
+*.keychain-db
+release-key.asc
 .DS_Store
 *.log
