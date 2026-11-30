@@ -1,0 +1,28 @@
+Model Server Wizard
+Copyright 2026 Hansel Wei and project contributors
+
+This project is licensed under the GNU Affero General Public License,
+version 3. See LICENSE.
+
+Third-party runtime dependencies are distributed under their respective
+permissive licenses. The inspected dependency set uses MIT, BSD-2-Clause, or
+BSD-3-Clause terms, which are compatible with AGPL-3.0. Original copyright and
+license notices remain in each Go module and must be preserved when
+redistributing source or binaries.
+
+Principal runtime dependency notices include:
+
+- Charmbracelet Bubbles, Bubble Tea, Lip Gloss, Colorprofile, and x modules: MIT
+- atotto/clipboard: BSD-style
+- ayanbagabas/go-osc52/v2: MIT
+- clipperhouse/displaywidth and uax29/v2: MIT
+- erikgeiser/coninput: MIT
+- lucas-beyer/go-colorful: MIT
+- mattn/go-isatty, go-localereader, and go-runewidth: MIT
+- muesli/ansi, cancelreader, and termenv: MIT
+- rivo/uniseg: MIT
+- xo/terminfo: MIT
+- Go x/sys and x/text: BSD-3-Clause
+
+The exact selected module versions and checksums are recorded in go.mod and
+go.sum. This notice is not a substitute for the full notices in those modules.
