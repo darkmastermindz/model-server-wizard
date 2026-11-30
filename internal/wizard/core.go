@@ -35,6 +35,7 @@ type Config struct {
 	Transport        string `json:"transport"`
 	Hostname         string `json:"hostname"`
 	WireGuardMiniIP  string `json:"wireguard_mini_ip,omitempty"`
+	TeleportHost     string `json:"teleport_host,omitempty"`
 	Username         string `json:"username"`
 	RemoteRoot       string `json:"remote_root"`
 	KeyPath          string `json:"key_path"`
@@ -45,6 +46,9 @@ type Config struct {
 func (c Config) EffectiveHost() string {
 	if c.Transport == "wireguard-ssh" {
 		return c.WireGuardMiniIP
+	}
+	if c.Transport == "unifi-teleport-ssh" {
+		return c.TeleportHost
 	}
 	return c.Hostname
 }
@@ -86,14 +90,16 @@ func (c Config) Validate() error {
 	switch {
 	case !aliasPattern.MatchString(c.Alias):
 		return errors.New("SSH alias must be 1-63 letters, digits, dots, underscores, or hyphens")
-	case c.Transport != "direct-ssh" && c.Transport != "wireguard-ssh":
-		return errors.New("transport must be direct-ssh or wireguard-ssh")
+	case c.Transport != "direct-ssh" && c.Transport != "wireguard-ssh" && c.Transport != "unifi-teleport-ssh":
+		return errors.New("transport must be direct-ssh, wireguard-ssh, or unifi-teleport-ssh")
 	case c.Hostname == "" || !hostPattern.MatchString(c.Hostname):
 		return errors.New("mini hostname/IP contains unsupported characters")
 	case c.Transport == "wireguard-ssh" && net.ParseIP(c.WireGuardMiniIP) == nil:
 		return errors.New("WireGuard SSH transport requires the mini's WireGuard IP address")
 	case c.Transport == "wireguard-ssh" && net.ParseIP(c.WireGuardMiniIP).IsUnspecified():
 		return errors.New("WireGuard SSH transport cannot use an unspecified IP address")
+	case c.Transport == "unifi-teleport-ssh" && (c.TeleportHost == "" || !hostPattern.MatchString(c.TeleportHost)):
+		return errors.New("UniFi Teleport SSH transport requires the server's Teleport-reachable hostname/IP")
 	case !userPattern.MatchString(c.Username):
 		return errors.New("mini username must use a simple macOS account name")
 	case !IsSafeRemotePath(c.RemoteRoot):

@@ -26,7 +26,7 @@ func TestServerRoleUsesServerStepsAndOnlyStorageInput(t *testing.T) {
 	if got := model.stepOrder(); len(got) != 5 || got[1] != 1 || got[2] != 5 {
 		t.Fatalf("unexpected server steps: %v", got)
 	}
-	if got := model.activeInputIndices(); len(got) != 1 || got[0] != 4 {
+	if got := model.activeInputIndices(); len(got) != 1 || got[0] != 5 {
 		t.Fatalf("unexpected server inputs: %v", got)
 	}
 	welcomeModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -34,7 +34,7 @@ func TestServerRoleUsesServerStepsAndOnlyStorageInput(t *testing.T) {
 		t.Fatalf("welcome blocked server configuration access: step %d", got)
 	}
 	model.step = 1
-	model.inputs[4].SetValue(t.TempDir())
+	model.inputs[5].SetValue(t.TempDir())
 	updatedModel, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	updated := updatedModel.(Model)
 	if updated.step != 5 {

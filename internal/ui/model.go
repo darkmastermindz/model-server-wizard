@@ -75,6 +75,7 @@ func NewModel(requestedRole ...string) Model {
 		{"SSH alias", config.Alias},
 		{"Mac mini host / IP", config.Hostname},
 		{"Mini WireGuard IP (optional)", config.WireGuardMiniIP},
+		{"UniFi Teleport host / IP (optional)", config.TeleportHost},
 		{"Mac mini username", config.Username},
 		{"Remote model root", config.RemoteRoot},
 		{"SSH private key path", config.KeyPath},
@@ -92,7 +93,7 @@ func NewModel(requestedRole ...string) Model {
 	}
 	focusedInput := 0
 	if config.Role == "server" {
-		focusedInput = 4
+		focusedInput = 5
 	}
 	inputs[focusedInput].Focus()
 	return Model{
@@ -109,7 +110,7 @@ func NewModel(requestedRole ...string) Model {
 			},
 			{
 				name: "Route + Login",
-				body: "Use direct SSH or put SSH over a WireGuard peer network. WireGuard changes only how the client reaches the mini; model ports still bind to loopback and use SSH forwarding. Enable Remote Login manually in the mini’s Sharing settings.",
+				body: "Use direct SSH, WireGuard, or UniFi Teleport as the SSH transport. VPN choice changes only how the client reaches the server; model ports still bind to loopback and use SSH forwarding.",
 				help: "w  toggle transport · c  connect and accept host trust · enter  continue",
 			},
 			{
@@ -139,7 +140,7 @@ func NewModel(requestedRole ...string) Model {
 			},
 			{
 				name: "Private tunnels",
-				body: "Open loopback-only forwards. With direct SSH or WireGuard-over-SSH, only local client processes can use the ports; the mini continues to bind both services to 127.0.0.1. Press Ctrl+C in the SSH process to return here.",
+				body: "Open loopback-only forwards. With direct SSH, WireGuard, or UniFi Teleport, only local client processes can use the ports; the server continues to bind both services to 127.0.0.1. Press Ctrl+C in the SSH process to return here.",
 				help: "t  open tunnels in the foreground · enter  continue",
 			},
 			{
@@ -286,7 +287,7 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.config.Role = "server"
 			m.step = 0
 			m.inputs[m.focusedInput].Blur()
-			m.focusedInput = 4
+			m.focusedInput = 5
 			m.inputs[m.focusedInput].Focus()
 			m.setStatus(true, "Server mode selected. Setup runs locally and does not require SSH identity fields.")
 		} else {
@@ -317,10 +318,14 @@ func (m Model) handleAction(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.execInteractive("Prerequisite installation completed. Rerun the preflight to verify.", command)
 	}
 	if m.step == 2 && key == "w" {
-		if m.config.Transport == "direct-ssh" {
+		switch m.config.Transport {
+		case "direct-ssh":
 			m.config.Transport = "wireguard-ssh"
 			m.setStatus(false, "WireGuard-over-SSH selected. Set the mini’s WireGuard IP, bring up the client tunnel, and then press c. Model APIs remain loopback-only.")
-		} else {
+		case "wireguard-ssh":
+			m.config.Transport = "unifi-teleport-ssh"
+			m.setStatus(false, "UniFi Teleport-over-SSH selected. Connect the client with UniFi Teleport and set the server's Teleport-reachable host/IP. Model APIs remain loopback-only.")
+		default:
 			m.config.Transport = "direct-ssh"
 			m.setStatus(true, "Direct SSH selected. SSH will use the regular mini host or IP.")
 		}
@@ -652,7 +657,7 @@ func (m Model) previousStep() int {
 
 func (m Model) activeInputIndices() []int {
 	if m.config.Role == "server" {
-		return []int{4}
+		return []int{5}
 	}
 	indices := make([]int, len(m.inputs))
 	for i := range indices {
@@ -689,11 +694,12 @@ func (m *Model) syncInputs() {
 	m.config.Alias = strings.TrimSpace(m.inputs[0].Value())
 	m.config.Hostname = strings.TrimSpace(m.inputs[1].Value())
 	m.config.WireGuardMiniIP = strings.TrimSpace(m.inputs[2].Value())
-	m.config.Username = strings.TrimSpace(m.inputs[3].Value())
-	m.config.RemoteRoot = strings.TrimSpace(m.inputs[4].Value())
-	m.config.KeyPath = strings.TrimSpace(m.inputs[5].Value())
-	m.config.LocalOllama = strings.TrimSpace(m.inputs[6].Value())
-	m.config.LocalHuggingFace = strings.TrimSpace(m.inputs[7].Value())
+	m.config.TeleportHost = strings.TrimSpace(m.inputs[3].Value())
+	m.config.Username = strings.TrimSpace(m.inputs[4].Value())
+	m.config.RemoteRoot = strings.TrimSpace(m.inputs[5].Value())
+	m.config.KeyPath = strings.TrimSpace(m.inputs[6].Value())
+	m.config.LocalOllama = strings.TrimSpace(m.inputs[7].Value())
+	m.config.LocalHuggingFace = strings.TrimSpace(m.inputs[8].Value())
 }
 
 func (m *Model) setStatus(ok bool, text string) {
@@ -909,7 +915,7 @@ func (m Model) stepExtra() string {
 		return card.Render(
 			"Active transport: " + m.config.Transport + "\n" +
 				"SSH destination: " + m.config.EffectiveHost() + "\n\n" +
-				"WireGuard is configured separately with the WireGuard app or an approved package. Keep each peer’s private key local to that device; do not enter or paste it into this wizard.",
+				"WireGuard and UniFi Teleport are configured separately. Bring the selected VPN connection up before testing SSH. Never paste a VPN private key, token, or invitation into this wizard.",
 		)
 	case 4:
 		return card.Render("Transport: " + m.config.Transport + "\n\n" + wizard.ManagedSSHBlock(m.config))

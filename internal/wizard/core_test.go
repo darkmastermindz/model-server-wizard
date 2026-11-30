@@ -134,6 +134,36 @@ func TestWireGuardTransportRejectsDNSOrEmptyPeerIP(t *testing.T) {
 	}
 }
 
+func TestUniFiTeleportTransportUsesReachableHostForSSHOnly(t *testing.T) {
+	c := validConfig()
+	c.Transport = "unifi-teleport-ssh"
+	c.TeleportHost = "192.168.50.20"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := ConnectionCommand(c).Args[len(ConnectionCommand(c).Args)-2]; got != "mini@192.168.50.20" {
+		t.Fatalf("connection used %q instead of Teleport-reachable host", got)
+	}
+	if block := ManagedSSHBlock(c); !strings.Contains(block, "HostName 192.168.50.20") {
+		t.Fatalf("SSH config did not use Teleport-reachable host:\n%s", block)
+	}
+	tunnel := TunnelCommand(c).String()
+	for _, loopback := range []string{"127.0.0.1:11434:127.0.0.1:11434", "127.0.0.1:9931:127.0.0.1:9931"} {
+		if !strings.Contains(tunnel, loopback) {
+			t.Fatalf("Teleport transport changed private tunnels: %s", tunnel)
+		}
+	}
+}
+
+func TestUniFiTeleportTransportRequiresReachableHost(t *testing.T) {
+	c := validConfig()
+	c.Transport = "unifi-teleport-ssh"
+	c.TeleportHost = ""
+	if err := c.Validate(); err == nil {
+		t.Fatal("accepted empty Teleport host")
+	}
+}
+
 func TestManagedSSHConfigIsIsolatedAndReplaced(t *testing.T) {
 	c := validConfig()
 	existing := "Host personal\n  User me\n\n" + ManagedSSHBlock(c) + "Host later\n  User other\n"

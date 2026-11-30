@@ -7,12 +7,15 @@ The same binary supports two roles:
 - **Client mode** handles SSH trust and identity setup, a managed SSH config entry, separate model-store migrations, loopback-only SSH tunnels, and endpoint checks.
 - **Server mode** runs locally to create separate model stores, inspect native engine availability and listeners, and verify the loopback APIs without requiring client SSH settings.
 
+Client transport options are direct SSH, WireGuard-over-SSH, and UniFi Teleport-over-SSH. UniFi Teleport is established outside the wizard; the wizard then uses the server address reachable through that VPN for normal SSH and loopback forwards.
+
 On macOS, the wizard can install missing Homebrew packages, including Ollama and llama.cpp, after explicit confirmation. It does **not** configure or start services, install WireGuard, enable the SSH server, or create service definitions; those steps remain platform-specific manual work. Client-to-server orchestration uses the server's existing OpenSSH service rather than a separate wizard daemon or model API.
 
 ## Step-by-step TUI guides
 
 - [Client setup](docs/CLIENT-SETUP.md) — SSH trust, identity, model migration, private tunnels, and endpoint verification.
 - [Server setup](docs/SERVER-SETUP.md) — platform prerequisites, local stores, native engines, listener checks, and service persistence.
+- [UniFi Teleport VPN setup](docs/UNIFI-TELEPORT-SETUP.md) — invite, client connection, routing checks, and TUI transport selection.
 
 The guides link to each other and follow the exact TUI step/key sequence for macOS, Linux, and Windows.
 

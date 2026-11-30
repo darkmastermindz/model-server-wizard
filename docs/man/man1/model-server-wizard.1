@@ -12,7 +12,7 @@ Client mode configures SSH trust, copies model stores, opens loopback-only SSH f
 Server mode runs locally on the mini, creates separate model stores, probes installed engines and listeners, and verifies loopback APIs.
 .PP
 After explicit confirmation, the wizard can install Homebrew and missing formulae, including Ollama and llama.cpp.
-It does not configure or start those services, install WireGuard, enable Remote Login, or create launchd units.
+It does not configure or start those services, install WireGuard or UniFi Teleport, enable the SSH server, or create service units.
 It does not create a separate server daemon; client operations use macOS Remote Login and OpenSSH.
 .SH OPTIONS
 .TP
@@ -96,7 +96,7 @@ Model migrations never use rsync's
 .B --delete
 option.
 Only the public SSH identity is installed on the mini.
-WireGuard, if used, is configured separately and carries SSH rather than direct model-port traffic.
+WireGuard or UniFi Teleport, if used, is configured separately and carries SSH rather than direct model-port traffic.
 Always independently verify the mini's SSH host fingerprint and retain console or password access while changing SSH authentication.
 .SH EXIT STATUS
 The command exits with status 0 after a normal terminal session, 1 after a runtime error, and 2 for an invalid role argument.
