@@ -14,13 +14,61 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: distribution-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      require_signing: ${{ steps.version.outputs.require_signing }}
+      macos_signing: ${{ steps.signing.outputs.macos }}
+      macos_installer_signing: ${{ steps.signing.outputs.macos_installer }}
+      windows_signing: ${{ steps.signing.outputs.windows }}
+      archive_signing: ${{ steps.signing.outputs.archive }}
+    steps:
+      - id: version
+        shell: bash
+        env:
+          TAG_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${TAG_VERSION:-$INPUT_VERSION}"
+          [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "invalid version: $version" >&2
+            exit 2
+          }
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF_TYPE}" == tag ]]; then
+            echo "require_signing=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "require_signing=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Detect available signing configuration
+        id: signing
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_INSTALLER_CERTIFICATE_P12: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12 }}
+          WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+        run: |
+          echo "macos=$([[ -n \"$MACOS_CERTIFICATE_P12\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "macos_installer=$([[ -n \"$MACOS_INSTALLER_CERTIFICATE_P12\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "windows=$([[ -n \"$WINDOWS_CERTIFICATE_PFX\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "archive=$([[ -n \"$LINUX_GPG_PRIVATE_KEY\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -31,7 +79,7 @@ jobs:
       - run: go vet ./...
 
   package:
-    needs: test
+    needs: [prepare, test]
     strategy:
       fail-fast: false
       matrix:
@@ -55,18 +103,16 @@ jobs:
             arch: amd64
             runner: windows-latest
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
       attestations: write
     env:
-      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      REQUIRE_SIGNING: ${{ needs.prepare.outputs.require_signing }}
       GOOS: ${{ matrix.target }}
       GOARCH: ${{ matrix.arch }}
-      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-      MACOS_INSTALLER_CERTIFICATE_P12: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12 }}
-      WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
-      LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -78,7 +124,7 @@ jobs:
         run: ./scripts/package.sh
 
       - name: Import macOS signing certificate
-        if: matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != ''
+        if: matrix.target == 'darwin' && needs.prepare.outputs.macos_signing == 'true'
         shell: bash
         env:
           CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -99,7 +145,7 @@ jobs:
           echo "RESOLVED_MACOS_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
 
       - name: Sign and notarize macOS package
-        if: matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != ''
+        if: matrix.target == 'darwin' && needs.prepare.outputs.macos_signing == 'true'
         shell: bash
         env:
           MACOS_SIGNING_IDENTITY: ${{ env.RESOLVED_MACOS_SIGNING_IDENTITY }}
@@ -111,7 +157,7 @@ jobs:
             "dist/model-server-wizard_${VERSION}_${GOOS}_${GOARCH}.tar.gz"
 
       - name: Import macOS installer certificate
-        if: matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_INSTALLER_CERTIFICATE_P12 != ''
+        if: matrix.target == 'darwin' && needs.prepare.outputs.macos_installer_signing == 'true'
         shell: bash
         env:
           CERTIFICATE_BASE64: ${{ secrets.MACOS_INSTALLER_CERTIFICATE_P12 }}
@@ -128,7 +174,7 @@ jobs:
           echo "RESOLVED_MACOS_INSTALLER_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
 
       - name: Build, sign, and notarize macOS installer
-        if: matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_INSTALLER_CERTIFICATE_P12 != ''
+        if: matrix.target == 'darwin' && needs.prepare.outputs.macos_signing == 'true' && needs.prepare.outputs.macos_installer_signing == 'true'
         shell: bash
         env:
           MACOS_INSTALLER_SIGNING_IDENTITY: ${{ env.RESOLVED_MACOS_INSTALLER_SIGNING_IDENTITY }}
@@ -141,7 +187,7 @@ jobs:
             "$VERSION"
 
       - name: Sign Windows package
-        if: matrix.target == 'windows' && env.WINDOWS_CERTIFICATE_PFX != ''
+        if: matrix.target == 'windows' && needs.prepare.outputs.windows_signing == 'true'
         shell: pwsh
         env:
           CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
@@ -155,14 +201,14 @@ jobs:
           Remove-Item $pfx -Force
 
       - name: Import archive signing key
-        if: env.LINUX_GPG_PRIVATE_KEY != ''
+        if: needs.prepare.outputs.archive_signing == 'true'
         shell: bash
         env:
           GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
         run: printf '%s' "$GPG_PRIVATE_KEY" | base64 --decode | gpg --batch --import
 
       - name: Sign archive
-        if: env.LINUX_GPG_PRIVATE_KEY != ''
+        if: needs.prepare.outputs.archive_signing == 'true'
         shell: bash
         env:
           GPG_KEY_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT }}
@@ -179,6 +225,26 @@ jobs:
           else
             sha256sum -c "$archive.sha256"
           fi
+          if [[ "$REQUIRE_SIGNING" == true ]]; then
+            case "$GOOS" in
+              darwin)
+                test "${{ needs.prepare.outputs.macos_signing }}" = true
+                test "${{ needs.prepare.outputs.macos_installer_signing }}" = true
+                test -f "dist/model-server-wizard_${VERSION}_darwin_${GOARCH}.pkg"
+                test -f "dist/model-server-wizard_${VERSION}_darwin_${GOARCH}.pkg.sha256"
+                ;;
+              windows)
+                if [[ "${{ needs.prepare.outputs.windows_signing }}" == true ]]; then
+                  test -f "$archive"
+                fi
+                ;;
+              linux)
+                if [[ "${{ needs.prepare.outputs.archive_signing }}" == true ]]; then
+                  test -f "${archive}.asc"
+                fi
+                ;;
+            esac
+          fi
 
       - name: Attest build provenance
         uses: actions/attest@v4
@@ -188,7 +254,7 @@ jobs:
             dist/model-server-wizard_${{ env.VERSION }}_${{ env.GOOS }}_${{ env.GOARCH }}.tar.gz.sha256
 
       - name: Attest macOS installer
-        if: matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_INSTALLER_CERTIFICATE_P12 != ''
+        if: matrix.target == 'darwin' && needs.prepare.outputs.macos_signing == 'true' && needs.prepare.outputs.macos_installer_signing == 'true'
         uses: actions/attest@v4
         with:
           subject-path: |
@@ -200,16 +266,18 @@ jobs:
           name: model-server-wizard-${{ matrix.target }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
+          retention-days: 14
 
       - name: Remove macOS keychain
-        if: always() && matrix.target == 'darwin' && env.MACOS_CERTIFICATE_P12 != ''
+        if: always() && matrix.target == 'darwin' && needs.prepare.outputs.macos_signing == 'true'
         shell: bash
         run: security delete-keychain signing.keychain-db || true
 
   release:
-    needs: package
+    needs: [prepare, package]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -219,6 +287,25 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Validate release inventory
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          expected=(
+            darwin_arm64 darwin_amd64
+            linux_arm64 linux_amd64
+            windows_arm64 windows_amd64
+          )
+          for target in "${expected[@]}"; do
+            os=${target%_*}
+            arch=${target##*_}
+            archive="dist/model-server-wizard_${VERSION}_${os}_${arch}.tar.gz"
+            test -f "$archive"
+            test -f "$archive.sha256"
+          done
+          test -f "dist/model-server-wizard_${VERSION}_darwin_arm64.pkg"
+          test -f "dist/model-server-wizard_${VERSION}_darwin_amd64.pkg"
       - name: Create release checksum manifest
         shell: bash
         run: |
@@ -242,3 +329,5 @@ jobs:
           files: dist/*
           fail_on_unmatched_files: true
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}

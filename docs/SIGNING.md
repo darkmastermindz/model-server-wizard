@@ -3,7 +3,7 @@
 This repository has two packaging paths:
 
 - `.github/workflows/package.yml` is an unsigned pull-request/manual validation build.
-- `.github/workflows/distribution.yml` is the tag/release path for `v*` tags. It builds each platform on a native runner, optionally signs artifacts with protected certificates, creates GitHub provenance attestations, and publishes a GitHub Release.
+- `.github/workflows/distribution.yml` is the tag/release path for `v*` tags. It builds each platform on a native runner, signs macOS artifacts with protected Developer ID certificates, optionally signs Windows/GPG archives when those signers are configured, creates GitHub provenance attestations, validates the release inventory, and publishes a GitHub Release. Tag runs fail closed when required macOS signing credentials are unavailable; manual `workflow_dispatch` runs remain usable without signer credentials for packaging smoke tests.
 
 Never place a private signing key or certificate in the repository. Store only base64-encoded certificate/key material in protected GitHub Actions environment or repository secrets, restrict tag/release permissions, and rotate compromised credentials immediately.
 
@@ -21,7 +21,24 @@ Never place a private signing key or certificate in the repository. Store only b
 4. Confirm the `Distribution` workflow completed all six package jobs.
 5. Check the GitHub Release assets, GitHub provenance attestations, `SHA256SUMS`, and any platform signatures before announcing the release.
 
+Tag naming controls release publication:
+
+- `v1.2.3` creates a stable GitHub Release and marks it as latest.
+- `v1.2.3-beta.1` (or another hyphenated prerelease suffix such as `-rc.1`) creates a GitHub prerelease and does not replace the latest stable release.
+- `workflow_dispatch` builds and uploads workflow artifacts only; it never creates a GitHub Release.
+
+For a beta:
+
+```sh
+git tag -a v1.2.3-beta.1 -m "v1.2.3-beta.1"
+git push origin v1.2.3-beta.1
+```
+
+The same signed `.tar.gz`, notarized macOS `.pkg`, checksums, signatures, and provenance artifacts are published for stable and beta releases.
+
 Only protected release maintainers should be allowed to push `v*` tags. For stronger control, put the signing secrets in a GitHub environment with required reviewers and configure branch/tag protection for release tags.
+
+The workflow sanitizes the version before it enters archive names, cancels superseded runs for the same ref, applies job timeouts, and retains uploaded workflow artifacts for 14 days. The prepare job receives signer values only to derive boolean availability outputs; package jobs then expose private values only to the target-specific steps that consume them.
 
 ## macOS: eliminate the unidentified-developer popup
 
