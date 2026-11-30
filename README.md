@@ -1,5 +1,7 @@
 # Model Server Wizard
 
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+
 A cross-platform Bubble Tea terminal UI for preparing and operating a private, native Ollama and llama.cpp model server. Both client and server modes support macOS, Linux, and Windows; Apple Silicon macOS servers additionally support native Metal acceleration.
 
 The same binary supports two roles:
@@ -44,7 +46,7 @@ VERSION=v1.2.3 GOOS=windows GOARCH=amd64 ./scripts/package.sh
 ls dist/
 ```
 
-Archives contain the executable, README, man page, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on an operating system and architecture matching its target.
+Archives contain the executable, README, man page, AGPLv3/notice files, copied third-party license texts, and a SHA-256 checksum. A cross-compiled archive can be inspected locally, but run the executable on an operating system and architecture matching its target.
 
 Tagged `v*` releases use the separate `Distribution` workflow for native packaging, platform signing, notarization when configured, GitHub provenance attestations, aggregate checksums, and GitHub Release publishing. macOS releases include both:
 
@@ -52,6 +54,10 @@ Tagged `v*` releases use the separate `Distribution` workflow for native packagi
 - `.tar.gz` archives containing Developer ID Application-signed binaries and notarized macOS executables for Homebrew/advanced users.
 
 See [Release signing and verification](docs/SIGNING.md) for certificate setup, GitHub secrets, local signing, verification, and key rotation.
+
+## License
+
+Model Server Wizard is licensed under the [GNU Affero General Public License v3.0](LICENSE). The runtime dependency license inventory is compatible with AGPLv3; see [NOTICE](NOTICE) for the principal third-party notices. If you modify and provide this program to users over a network, AGPLv3's source-availability requirements apply.
 
 ## Test with Apple Container
 
