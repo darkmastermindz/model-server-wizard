@@ -31,5 +31,9 @@ fi
 
 package_dir=$(basename "$(find "$work_dir" -mindepth 1 -maxdepth 1 -type d -print -quit)")
 tar -C "$work_dir" -czf "$archive" "$package_dir"
-shasum -a 256 "$archive" >"$archive.sha256"
+if command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 "$archive" >"$archive.sha256"
+else
+  sha256sum "$archive" >"$archive.sha256"
+fi
 printf 'signed %s\n' "$archive"
