@@ -2,7 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 
-A cross-platform Bubble Tea terminal UI for preparing and operating a private, native Ollama and llama.cpp model server. Both client and server modes support macOS, Linux, and Windows; Apple Silicon macOS servers additionally support native Metal acceleration.
+A cross-platform Terminal UI (TUI) tooling for preparing and operating a private, native LLM model servers. Both client and server modes support macOS, Linux, and Windows; Apple Silicon macOS servers additionally support native Metal acceleration. Currently it supports native Ollama and llama.cpp model servers.
 
 The same binary supports two roles:
 
