@@ -59,6 +59,12 @@ See [Release signing and verification](docs/SIGNING.md) for certificate setup, G
 
 Model Server Wizard is licensed under the [GNU Affero General Public License v3.0](LICENSE). The runtime dependency license inventory is compatible with AGPLv3; see [NOTICE](NOTICE) for the principal third-party notices. If you modify and provide this program to users over a network, AGPLv3's source-availability requirements apply.
 
+## Contributing and security
+
+- [Contribution guide](CONTRIBUTING.md)
+- [Private security reporting](SECURITY.md)
+- Sponsor development with the GitHub **Sponsor** button on the repository.
+
 ## Test with Apple Container
 
 Apple Container requires Apple Silicon and macOS 26 or newer. On a supported Mac, install and initialize it with:
