@@ -56,10 +56,18 @@ jobs:
           WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
         run: |
-          echo "macos=$([[ -n \"$MACOS_CERTIFICATE_P12\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "macos_installer=$([[ -n \"$MACOS_INSTALLER_CERTIFICATE_P12\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "windows=$([[ -n \"$WINDOWS_CERTIFICATE_PFX\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "archive=$([[ -n \"$LINUX_GPG_PRIVATE_KEY\" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          macos=false
+          macos_installer=false
+          windows=false
+          archive=false
+          [[ -n "$MACOS_CERTIFICATE_P12" ]] && macos=true
+          [[ -n "$MACOS_INSTALLER_CERTIFICATE_P12" ]] && macos_installer=true
+          [[ -n "$WINDOWS_CERTIFICATE_PFX" ]] && windows=true
+          [[ -n "$LINUX_GPG_PRIVATE_KEY" ]] && archive=true
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          echo "macos_installer=$macos_installer" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
   test:
     needs: prepare
